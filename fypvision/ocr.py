@@ -36,9 +36,10 @@ OCR_TIMEOUT_S      = 8
 # OCR_TIMEOUT_S.
 OCR_BUDGET_S       = 12
 # If nothing reads upright, the blocks are tried upside-down (a page held the
-# wrong way up). Only blocks where Tesseract saw at least this many glyph
-# groups are worth that second read; the rest were not text either way up.
-OCR_RETRY_MIN_BOXES = 3
+# wrong way up). Only blocks where Tesseract saw some glyph group are worth
+# that second read. Not more than one: a two-word sign upside-down reads as
+# two garbled groups, and a higher bar skipped it.
+OCR_RETRY_MIN_BOXES = 1
 # Sparse-text pass (currency): sizes to read at, and the confidence floors a
 # number or word must clear to be trusted (see _meaningful_tokens).
 OCR_SPARSE_TARGET_SIZES = (1600, 800)   # longest side, px, of each read
@@ -173,32 +174,49 @@ def _read_blocks(images: list, deadline: float) -> list:
     return reads
 
 
+def _read_upright_or_flipped(gray, deadline: float) -> tuple:
+    """(text, 0 or 180, blocks found) for one way of holding the frame.
+
+    If nothing reads the right way up, the blocks that looked like text are
+    read again upside-down, for a page or packet held the wrong way round.
+    """
+    blocks = textregions.find_blocks(gray)
+    upright = _read_blocks([b.image for b in blocks], deadline)
+    text = " ".join(t for t, _ in upright if t)
+    if text:
+        return text, 0, len(blocks)
+    # Turning the frame over reverses the reading order of its blocks.
+    candidates = [rotate_image(block.image, 180)
+                  for block, (_, boxes) in zip(blocks, upright)
+                  if boxes >= OCR_RETRY_MIN_BOXES]
+    flipped = _read_blocks(candidates[::-1], deadline)
+    return " ".join(t for t, _ in flipped if t), 180, len(blocks)
+
+
 def run_ocr(frame_bgr) -> str:
-    """Read the text in a frame; NO_TEXT_PHRASE if there is none.
+    """Read the text in a frame, held any way round; NO_TEXT_PHRASE if none.
 
     The frame is searched for blocks of text and each is read on its own,
     levelled and at a sensible size (see fypvision.textregions). Giving
     Tesseract the whole scene instead took 20-80 s and returned noise.
 
-    If nothing reads the right way up, the blocks that looked like text are
-    read again upside-down, for a page or packet held the wrong way round.
+    The block finder only sees text within 45 degrees of level, so when
+    nothing reads the frame is tried again turned a quarter, which with the
+    upside-down retry covers every orientation. (Counting text-line shapes
+    to pick the likelier turn first was tried: stacked sideways letters
+    count as lines too, so it guessed wrong.)
     """
     t0 = time.time()
     deadline = t0 + OCR_BUDGET_S
-    blocks = textregions.find_blocks(_ocr_gray(frame_bgr))
-    upright = _read_blocks([b.image for b in blocks], deadline)
-    text, orientation = " ".join(t for t, _ in upright if t), 0
+    gray = _ocr_gray(frame_bgr)
+    for turn in (0, 90):
+        text, flip, n_blocks = _read_upright_or_flipped(
+            rotate_image(gray, turn), deadline)
+        if text or time.time() > deadline:
+            break
 
-    if not text:
-        # Turning the frame over reverses the reading order of its blocks.
-        candidates = [rotate_image(block.image, 180)
-                      for block, (_, boxes) in zip(blocks, upright)
-                      if boxes >= OCR_RETRY_MIN_BOXES]
-        flipped = _read_blocks(candidates[::-1], deadline)
-        text, orientation = " ".join(t for t, _ in flipped if t), 180
-
-    print(f"[OCR] {len(blocks)} block(s), {time.time() - t0:.1f}s, "
-          f"read at {orientation} deg: {text!r}")
+    print(f"[OCR] {n_blocks} block(s), {time.time() - t0:.1f}s, "
+          f"read at {(turn + flip) % 360} deg: {text!r}")
     return text or NO_TEXT_PHRASE
 
 

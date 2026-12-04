@@ -1,5 +1,9 @@
-"""Scoring and filtering of OCR output (Tesseract itself is not run)."""
+"""Scoring and filtering of OCR output, plus an end-to-end read of a sign
+(the latter only where the tesseract program is installed)."""
 
+import shutil
+
+import cv2
 import numpy as np
 import pytest
 
@@ -72,6 +76,19 @@ def test_rotate_image_turns_clockwise(angle):
 
     corners = {0: (0, 0), 90: (0, -1), 180: (-1, -1), 270: (-1, 0)}
     assert turned[corners[angle]] == 255
+
+
+@pytest.mark.skipif(shutil.which("tesseract") is None,
+                    reason="needs the tesseract program")
+@pytest.mark.parametrize("angle", [0, 90, 180, 270])
+def test_sign_reads_whichever_way_the_camera_is_turned(angle):
+    frame = np.full((720, 1280, 3), 255, np.uint8)
+    cv2.putText(frame, "EMERGENCY EXIT", (220, 380),
+                cv2.FONT_HERSHEY_SIMPLEX, 2.5, (0, 0, 0), 8)
+
+    text = ocr.run_ocr(ocr.rotate_image(frame, angle))
+
+    assert "EXIT" in text
 
 
 @pytest.mark.parametrize("word, conf, expected", [
