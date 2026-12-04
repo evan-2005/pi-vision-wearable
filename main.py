@@ -65,6 +65,7 @@ import cv2
 import numpy as np
 from picamera2 import Picamera2
 from libcamera import controls
+from piper import PiperVoice, SynthesisConfig
 from ultralytics import YOLO
 
 from fypvision import distance as dist
@@ -90,14 +91,9 @@ _VOICE_CANDIDATES = [
 VOICE_PATH = next((p for p in _VOICE_CANDIDATES if p.exists()),
                   _VOICE_CANDIDATES[0])
 
-# Piper is installed into the venv's bin/, which is NOT on systemd's default
-# PATH - so calling it by bare name works in an activated shell and fails
-# silently under the service. Resolve it next to the running interpreter.
-_PIPER_IN_VENV = Path(sys.executable).parent / "piper"
-PIPER_BIN = str(_PIPER_IN_VENV) if _PIPER_IN_VENV.exists() else "piper"
 # Piper normalises each sentence to full scale and its int16 rounding then
 # clips the loudest samples, which the wearer hears as a crack mid-sentence.
-# Piper applies --volume after normalising, so 0.8 leaves ~2 dB of headroom.
+# Piper applies volume after normalising, so 0.8 leaves ~2 dB of headroom.
 PIPER_VOLUME = 0.8
 
 DETECT_CONF        = 0.40    # min confidence for detections to be spoken
@@ -154,22 +150,25 @@ A2DP_CHANNELS = 2
 # ----------------------------------------------------------------------------
 # Speech
 # ----------------------------------------------------------------------------
+# Loading the voice takes ~2.6 s on the Pi 5 and a sentence ~0.1-1 s, so the
+# voice is loaded once and kept: running the piper CLI per sentence paid the
+# load every time and made a detection press take ~15 s instead of ~3 s.
+_voice = None
+_SYN_CONFIG = SynthesisConfig(volume=PIPER_VOLUME)
+# speak() runs from the button handlers and the headset-announce thread, and
+# both share SPEECH_WAV/PLAYBACK_WAV, so one sentence is made and played at a time.
+_speech_lock = threading.Lock()
+
+
 def synthesize(text: str) -> bool:
-    """Text -> WAV via Piper. Returns True on success."""
+    """Text -> SPEECH_WAV via Piper. Returns True on success."""
+    global _voice
     try:
-        result = subprocess.run(
-            # Long-form flags: matches the CLI validated on piper-tts 1.4.2
-            [PIPER_BIN, "--model", str(VOICE_PATH),
-             "--volume", str(PIPER_VOLUME),
-             "--output_file", str(SPEECH_WAV)],
-            input=text.encode(),
-            capture_output=True,
-            timeout=30,
-        )
-        if result.returncode != 0:
-            print(f"[TTS] piper exited {result.returncode}: "
-                  f"{result.stderr.decode(errors='replace')[-300:]}")
-        return result.returncode == 0 and SPEECH_WAV.exists()
+        if _voice is None:
+            _voice = PiperVoice.load(str(VOICE_PATH))
+        with wave.open(str(SPEECH_WAV), "wb") as wav_file:
+            _voice.synthesize_wav(text, wav_file, syn_config=_SYN_CONFIG)
+        return True
     except Exception as e:
         print(f"[TTS] synthesis failed: {e}")
         return False
@@ -256,8 +255,9 @@ def play_wav(path: Path) -> bool:
 def speak(text: str) -> None:
     """Say text out loud (and always print it, for headless debugging)."""
     print(f"[SPEAK] {text}")
-    if synthesize(text):
-        play_wav(to_a2dp_format(SPEECH_WAV, PLAYBACK_WAV))
+    with _speech_lock:
+        if synthesize(text):
+            play_wav(to_a2dp_format(SPEECH_WAV, PLAYBACK_WAV))
 
 
 # ----------------------------------------------------------------------------
