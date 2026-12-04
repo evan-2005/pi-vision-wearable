@@ -20,6 +20,7 @@ import subprocess
 import time
 import wave
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 
@@ -131,9 +132,10 @@ def _load_recogniser():
     return _load_model()
 
 
-def _decode(pcm_bytes, grammar: bool) -> tuple:
+def _decode(pcm_bytes, phrases: Optional[list] = None) -> tuple:
     """Run one recognition pass; return (text, weakest word confidence).
 
+    `phrases` restricts Vosk to a grammar; None means open dictation.
     Recognisers are stateful, so a fresh one is built per utterance rather
     than reused and reset.
     """
@@ -141,9 +143,9 @@ def _decode(pcm_bytes, grammar: bool) -> tuple:
     if model is None:
         return "", 0.0
     import vosk
-    if grammar:
+    if phrases:
         recogniser = vosk.KaldiRecognizer(
-            model, SAMPLE_RATE, json.dumps(_grammar_phrases()))
+            model, SAMPLE_RATE, json.dumps(phrases))
     else:
         recogniser = vosk.KaldiRecognizer(model, SAMPLE_RATE)
     recogniser.SetWords(True)
@@ -299,6 +301,24 @@ def _normalise_audio(samples):
     return boosted.astype(np.int16), gain
 
 
+def _speech_pcm(wav_path: Path) -> bytes:
+    """The capture as normalised PCM, or b"" if it is silence."""
+    with wave.open(str(wav_path), "rb") as w:
+        if w.getnchannels() != 1 or w.getframerate() != SAMPLE_RATE:
+            print(f"[VOICE] unexpected capture format: "
+                  f"{w.getframerate()} Hz, {w.getnchannels()} ch")
+        raw = w.readframes(w.getnframes())
+
+    samples = np.frombuffer(raw, dtype="<i2")
+    peak_before = int(np.abs(samples).max()) if samples.size else 0
+    samples, gain = _normalise_audio(samples)
+    print(f"[VOICE] capture peak {peak_before}, gain x{gain:.1f}")
+    if gain == 0.0:
+        print("[VOICE] capture is silence; not transcribing")
+        return b""
+    return samples.tobytes()
+
+
 def transcribe(wav_path: Path) -> str:
     """Offline speech-to-text. Returns "" if nothing was recognised.
 
@@ -310,22 +330,10 @@ def transcribe(wav_path: Path) -> str:
     if wav_path is None or _load_model() is None:
         return ""
     try:
-        with wave.open(str(wav_path), "rb") as w:
-            if w.getnchannels() != 1 or w.getframerate() != SAMPLE_RATE:
-                print(f"[VOICE] unexpected capture format: "
-                      f"{w.getframerate()} Hz, {w.getnchannels()} ch")
-            raw = w.readframes(w.getnframes())
-
-        samples = np.frombuffer(raw, dtype="<i2")
-        peak_before = int(np.abs(samples).max()) if samples.size else 0
-        samples, gain = _normalise_audio(samples)
-        print(f"[VOICE] capture peak {peak_before}, gain x{gain:.1f}")
-        if gain == 0.0:
-            print("[VOICE] capture is silence; not transcribing")
+        data = _speech_pcm(wav_path)
+        if not data:
             return ""
-
-        data = samples.tobytes()
-        text, weakest = _decode(data, grammar=True)
+        text, weakest = _decode(data, _grammar_phrases())
         if text and weakest >= GRAMMAR_MIN_WORD_CONF:
             print(f"[VOICE] heard (grammar): {text!r}")
             return text
@@ -333,7 +341,7 @@ def transcribe(wav_path: Path) -> str:
             print(f"[VOICE] not trusting grammar match {text!r} "
                   f"(weakest word {weakest:.2f})")
 
-        text, _ = _decode(data, grammar=False)
+        text, _ = _decode(data)
         print(f"[VOICE] heard (free): {text!r}")
         return text
     except Exception as e:
@@ -344,6 +352,34 @@ def transcribe(wav_path: Path) -> str:
 def listen(mac: str, seconds: float = LISTEN_SECONDS) -> str:
     """Record from the headset and return what was said (may be "")."""
     return transcribe(record(mac, seconds))
+
+
+CONFIRM_SECONDS = 4.0
+_CONFIRM_PHRASES = ["yes", "no", "[unk]"]
+
+
+def confirm(mac: str, seconds: float = CONFIRM_SECONDS) -> Optional[bool]:
+    """Ask-and-listen for a spoken yes.
+
+    True only for a confidently heard lone "yes"; silence, "no", or anything
+    else is False. None means the microphone could not be opened at all, so
+    the caller can decide what to do without an answer.
+    """
+    if _load_model() is None:
+        return None
+    wav_path = record(mac, seconds)
+    if wav_path is None:
+        return None
+    try:
+        data = _speech_pcm(wav_path)
+        if not data:
+            return False
+        text, weakest = _decode(data, _CONFIRM_PHRASES)
+    except Exception as e:
+        print(f"[VOICE] confirmation failed: {e}")
+        return False
+    print(f"[VOICE] confirmation heard {text!r} (weakest {weakest:.2f})")
+    return text == "yes" and weakest >= GRAMMAR_MIN_WORD_CONF
 
 
 # --- intent routing -------------------------------------------------------

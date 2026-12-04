@@ -10,8 +10,10 @@ vision, built on a Raspberry Pi 5. One button does three jobs:
 - **Hold** — listens for a spoken command through the headset (speak after
   the beep; it stops listening when you stop talking): "where is my
   bottle", "how does she look", "what note is this", "read this".
-- **Keep holding for 5 seconds** — says "Shutting down" and powers the Pi off
-  safely. Give it about ten seconds before unplugging.
+- **Keep holding for 5 seconds** — asks "Turn off?"; say "yes" after the beep
+  and it powers the Pi off safely. Anything else (or silence) and it says
+  "Staying on". With no headset connected it powers off without asking.
+  Give it about ten seconds before unplugging.
 
 Power it on, switch the headset on, and it says "Ready" when it can be heard.
 
@@ -210,7 +212,8 @@ double press to read text, hold for 0.8 s to give a voice command. A press is
 acted on 0.4 s after release, the time it takes to be sure it is not the first
 half of a double press. Set `FYP_LONG_PRESS=read` to make holding read text
 instead, for a headset with no usable microphone. Holding on for 5 s in
-total powers the Pi off (the voice prompt it opened on the way is dropped).
+total asks "Turn off?" and powers the Pi off on a spoken "yes" (the voice
+prompt it opened on the way is dropped).
 
 ### Wiring the button
 

@@ -7,7 +7,8 @@ Single press   -> scene detection (YOLOv8n/NCNN) -> spoken summary with
                   (falls back to OCR when nothing is recognised)
 Double press   -> OCR (Tesseract) -> spoken text
 Long press     -> voice command through the headset microphone
-Hold 5 seconds -> say "Shutting down" and power the Pi off cleanly
+Hold 5 seconds -> ask "Turn off?" and power the Pi off cleanly on a spoken
+                  "yes" (no headset: powers off without asking)
 
 Additional modes, reachable by voice or from the keyboard:
     detection with distance and bearing for the nearest object
@@ -575,9 +576,27 @@ def handle_shutdown():
     Reached by holding the button well past a long press, so the voice
     handler that the same hold started is usually still listening: wait for
     it rather than talk over the open microphone.
+
+    Wearers cannot tell a voice hold from a power-off hold, so the device
+    asks first and only turns off on a spoken "yes". With no microphone to
+    ask through, the 5-second hold alone still powers off, so a dead
+    headset never leaves the device stuck on.
     """
     _shutting_down.set()
     with _busy:
+        mac = audio.detect_headset_mac()
+        if mac and voice.available():
+            speak("Turn off? Say yes after the beep.")
+            answer = voice.confirm(mac)
+            if answer is False:
+                print("[SHUTDOWN] not confirmed; staying on")
+                speak("Staying on.")
+                _shutting_down.clear()
+                return
+            if answer is None:
+                print("[SHUTDOWN] could not open the microphone to confirm")
+        else:
+            print("[SHUTDOWN] no headset microphone; powering off unconfirmed")
         speak("Shutting down.")
         try:
             # Allowed without a password by the sudoers rule install.sh adds.
