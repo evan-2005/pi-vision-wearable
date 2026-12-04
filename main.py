@@ -94,6 +94,10 @@ VOICE_PATH = next((p for p in _VOICE_CANDIDATES if p.exists()),
 # silently under the service. Resolve it next to the running interpreter.
 _PIPER_IN_VENV = Path(sys.executable).parent / "piper"
 PIPER_BIN = str(_PIPER_IN_VENV) if _PIPER_IN_VENV.exists() else "piper"
+# Piper normalises each sentence to full scale and its int16 rounding then
+# clips the loudest samples, which the wearer hears as a crack mid-sentence.
+# Piper applies --volume after normalising, so 0.8 leaves ~2 dB of headroom.
+PIPER_VOLUME = 0.8
 
 DETECT_CONF        = 0.40    # min confidence for detections to be spoken
 # Save input/annotated images for the write-up. Off costs nothing at
@@ -155,6 +159,7 @@ def synthesize(text: str) -> bool:
         result = subprocess.run(
             # Long-form flags: matches the CLI validated on piper-tts 1.4.2
             [PIPER_BIN, "--model", str(VOICE_PATH),
+             "--volume", str(PIPER_VOLUME),
              "--output_file", str(SPEECH_WAV)],
             input=text.encode(),
             capture_output=True,
