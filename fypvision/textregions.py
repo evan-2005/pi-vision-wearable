@@ -24,10 +24,11 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
-# Frame widths the search runs at. The fine pass finds ordinary print; the
-# coarse pass finds sign lettering too large for the fine pass to see as a
-# line (its letters do not merge into one blob).
-DETECT_WIDTHS = (1152, 384)
+# Frame widths the search runs at. The full-width pass finds small or distant
+# print whose letters are only a few pixels tall at 1152; the middle pass finds
+# ordinary print; the coarse pass finds sign lettering too large for the finer
+# passes to see as a line (its letters do not merge into one blob).
+DETECT_WIDTHS = (2304, 1152, 384)
 # A text line, measured at detection scale, in pixels.
 MIN_LINE_LENGTH = 30
 MIN_LINE_HEIGHT = 6
@@ -45,7 +46,7 @@ BLOCK_ANGLE_TOLERANCE = 12.0
 # Blocks are scaled so a text line is about this tall for Tesseract.
 TARGET_LINE_HEIGHT = 40
 MIN_SCALE, MAX_SCALE = 0.25, 2.0
-MAX_BLOCKS = 8                 # bounds the time spent on a cluttered frame
+MAX_BLOCKS = 16                # bounds the time spent on a cluttered frame
 MAX_BLOCK_SIDE = 2400          # px, longest side of a returned crop
 PROBE_SIDE = 1200              # px, longest side of the measuring crop
 # A row of a levelled crop holds text if at least this fraction of it is

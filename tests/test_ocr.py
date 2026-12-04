@@ -101,3 +101,23 @@ def test_sign_reads_whichever_way_the_camera_is_turned(angle):
 ])
 def test_meaningful_tokens_for_banknotes(word, conf, expected):
     assert ocr._meaningful_tokens(word, conf) == expected
+
+
+def test_blocks_read_at_once_come_back_in_block_order(monkeypatch):
+    # Later blocks finish first; the reads must still line up with the blocks.
+    import time as _time
+
+    names = ["alpha", "bravo", "charlie", "delta"]
+
+    def fake_words(image, psm):
+        _time.sleep(0.05 * (4 - image))
+        return [(names[image], 95)]
+    monkeypatch.setattr(ocr, "_tesseract_words", fake_words)
+    reads = ocr._read_blocks([0, 1, 2, 3], deadline=_time.time() + 60)
+    assert [text for text, _ in reads] == names
+
+
+def test_blocks_not_started_by_the_deadline_are_left_unread(monkeypatch):
+    monkeypatch.setattr(ocr, "_tesseract_words",
+                        lambda image, psm: [("word", 95)])
+    assert ocr._read_blocks([0, 1, 2], deadline=0) == []
