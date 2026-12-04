@@ -24,6 +24,42 @@ else's server.
 
 ---
 
+## Demo samples
+
+Real captures from the device, as the camera saw them, with the output it
+produced. The images are unedited apart from the drawn boxes and captions.
+
+**Scene detection** (single press). Left: the camera frame. Right: what YOLOv8n
+found, with confidence and estimated distance, and the sentence it spoke.
+Note the desk surface read as a "bed" at 0.49 confidence; low-confidence
+classes like this are why the phrase only lists a few objects.
+
+![Scene detection: input frame and annotated output](test-shots/2026-11-16/detection-sidebyside.jpg)
+
+**Depth** from the RealSense D435i (blue = near, red = far). When the depth
+camera is connected, distances in the spoken phrase are measured from this
+map instead of estimated from box size.
+
+![RealSense depth map](test-shots/2026-11-16/depth-map.jpg)
+
+**Text reading** (double press). Every text block the reader found: green
+blocks were read, red and orange ones were found but rejected as unreadable.
+The card here lies sideways, so nothing read upright (red) and the frame was
+read again turned 90° (orange and green). Spoken: "Race Recreation
+PN2000-3299 BT, BV". Small print at arm's length is the current limit; text
+held 20-30 cm from the camera reads much better.
+
+![OCR text blocks, read and rejected](test-shots/2026-12-04/ocr-blocks.jpg)
+
+**Banknote** ("what note is this"). It read "50" and "BANK" off a RM50 note
+and answered "I can see 50. It may be a 50 ringgit note, but I am not sure."
+It hedges because the note's outline was not found against the white card
+behind it, so it fell back to reading the whole frame. It reports the value only and cannot tell whether a note is genuine.
+
+![Banknote reading: input frame and spoken answer](test-shots/2026-12-04/currency-sidebyside.jpg)
+
+---
+
 ## How it works
 
 The whole pipeline is one Python process driven by a single GPIO button (with a
