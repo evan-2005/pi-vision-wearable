@@ -56,6 +56,7 @@ ROW_INK_FRACTION = 0.02
 MIN_TEXT_ROW_PX = 5
 # Fewest edge crossings along a row for a blob to count as lettering.
 MIN_STROKE_CHANGES = 8
+LINE_HEIGHT_STRIPS = 4         # vertical strips a crop's rows are measured in
 GROUP_CANVAS_WIDTH = 576       # blocks are grouped on a mask this wide
 ROW_BAND_FRACTION = 0.08       # blocks within this much height share a row
 
@@ -196,6 +197,20 @@ def _text_rows(edges: np.ndarray) -> list:
             if b - a >= MIN_TEXT_ROW_PX]
 
 
+def _row_heights(edges: np.ndarray) -> list:
+    """Text row heights, measured in narrow vertical strips of the crop.
+
+    Across a wide block any tilt left after levelling (perspective, a curled
+    page) lets each line's ends overlap its neighbours', so no gap between
+    rows is ever empty and the whole list measures as one tall row. Within a
+    strip the gaps stay clear.
+    """
+    heights = []
+    for strip in np.array_split(edges, LINE_HEIGHT_STRIPS, axis=1):
+        heights += [end - start for start, end in _text_rows(strip)]
+    return heights
+
+
 def _stroke_count(edges: np.ndarray, rows: list) -> int:
     """Most edge crossings along any sampled row of the tallest text line.
 
@@ -234,7 +249,7 @@ def _extract(gray: np.ndarray, members: list) -> "Block | None":
     rows = _text_rows(edges)
     if not rows or _stroke_count(edges, rows) < MIN_STROKE_CHANGES:
         return None
-    heights = [end - start for start, end in rows]
+    heights = _row_heights(edges) or [end - start for start, end in rows]
     line_height = _weighted_median(heights, heights) / probe_scale
 
     scale = float(np.clip(TARGET_LINE_HEIGHT / line_height,

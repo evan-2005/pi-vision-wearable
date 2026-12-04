@@ -92,3 +92,17 @@ def test_blocks_come_back_in_reading_order():
 def test_weighted_median_follows_the_weight():
     assert textregions._weighted_median([10, 20, 300], [5, 1, 1]) == 10
     assert textregions._weighted_median([10, 20, 300], [1, 1, 9]) == 300
+
+
+def test_rows_of_a_slightly_tilted_list_are_measured_one_by_one():
+    # 10 px rows 6 px apart that drift 16 px across the crop: measured over
+    # the full width every gap is bridged and the list is one tall row.
+    edges = np.zeros((200, 400), bool)
+    for top in range(20, 170, 16):
+        for x in range(400):
+            y = top + x * 16 // 400
+            edges[y:y + 10, x] = True
+    assert len(textregions._text_rows(edges)) == 1
+    heights = textregions._row_heights(edges)
+    assert len(heights) >= 8
+    assert max(heights) <= 20

@@ -356,12 +356,18 @@ def run_detection(frame_bgr, model, depth_pending=None):
 # ----------------------------------------------------------------------------
 # Camera
 # ----------------------------------------------------------------------------
+_full_res_config = None   # sensor-size still, switched to for reading text
+
+
 def init_camera() -> Picamera2:
+    global _full_res_config
     picam2 = Picamera2()
     config = picam2.create_still_configuration(
         main={"size": (2304, 1296)},   # good for both OCR and detection
         buffer_count=2,
     )
+    _full_res_config = picam2.create_still_configuration(
+        main={"size": picam2.sensor_resolution}, buffer_count=1)
     picam2.configure(config)
     picam2.set_controls({"AfMode": controls.AfModeEnum.Continuous})
     picam2.start()
@@ -369,9 +375,20 @@ def init_camera() -> Picamera2:
     return picam2
 
 
-def capture_frame(picam2) -> "np.ndarray":
-    """Grab one frame as BGR (OpenCV order), turned the right way up."""
-    rgb = picam2.capture_array("main")
+def capture_frame(picam2, full_res: bool = False) -> "np.ndarray":
+    """Grab one frame as BGR (OpenCV order), turned the right way up.
+
+    full_res switches to the sensor's whole resolution (4608x2592) for this
+    one frame and back, in about 0.3 s. For text ~1.5 m away it read 30
+    words against 13 from the same frame at 2304; up close the two tie.
+    """
+    if full_res:
+        t = time.time()
+        rgb = picam2.switch_mode_and_capture_array(_full_res_config, "main")
+        print(f"[CAMERA] full-res {rgb.shape[1]}x{rgb.shape[0]} "
+              f"in {time.time() - t:.1f}s")
+    else:
+        rgb = picam2.capture_array("main")
     bgr = ocr.rotate_image(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
                            CAMERA_ROTATION)
     cv2.imwrite(str(CAPTURE_JPG), bgr)   # keep last capture for debugging
@@ -490,7 +507,7 @@ def handle_long_press(picam2):
         picam2.autofocus_cycle()
     except Exception as e:
         print(f"[OCR] autofocus_cycle skipped: {e}")
-    frame = capture_frame(picam2)
+    frame = capture_frame(picam2, full_res=True)
     text = ocr.run_ocr(frame)
     save_report(frame, [], text, "ocr")
     speak(text)
