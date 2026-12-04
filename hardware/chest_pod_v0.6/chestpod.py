@@ -26,6 +26,9 @@ Parts
   cover     - front grille, spring tongues, ribbon slit, GPIO slot, tilt-hinge ears
   cam_head  - camera holder, tilts on an M3 bolt; 24-tooth rosette = 15 deg steps
   fit_A_pocket_ring - 4 mm outline of the pocket: 10-minute print to check the fit
+  rs_dock   - RealSense D435i dock: bolts on with the two lower cover screws (tray and cover
+              are unchanged), dovetail slot, click detent, two clips for the USB cable
+  rs_shoe   - dovetail plate that stays screwed to the back of the D435i
 """
 import math
 import os
@@ -47,8 +50,10 @@ E_PWR = 13.3           # power button (on the microSD edge)
 E_USB = (47.0, 29.1)   # USB-A stack centres
 
 # --- Aluminium armour dual-fan case (seller spec 87 x 56 x 24; CHECK WITH A RULER) ---
-CASE_L = 87.0          # shell length. The shell stands 1 mm proud of the board at each end
-CASE_W = PCB_W + SOCKET_OUT   # 57.7: shell is board-width, the sockets stick out on +X
+# L and W give the v0.5 pocket (60.3 x 89.8), proven on the printed v0.5. The seller's
+# 87 x 57.7 made a pocket too tight to seat the case, which then slid out the open bottom.
+CASE_L = 88.8          # shell length (seller 87)
+CASE_W = 59.3          # across the board incl. USB-C/HDMI socket tips (drawing 57.7)
 CASE_T = 24.0          # shell thickness, back face to fin/fan tops
 PCB_UP = 6.2           # board top surface above the shell's back face (photo estimate)
 FAN_X = (-21.3, 3.7)   # the two 25 mm fans, from the photos
@@ -63,9 +68,12 @@ POCKET_T = CASE_T + 1.0   # wall height above the back plate; the springs take u
 FRONT_GAP = 4.0        # fan intake plenum + folded camera ribbon
 COVER_T = 2.4
 LIP_Z = 3.0            # the tray reaches this far below the shell ledge
-STOP_H = 4.0           # ledge height (Y) under the ports; the ports clear it by 2 mm
+STOP_H = 5.0           # ledge depth (Y) under the case; the ports (from PCB_UP) clear it by 1.2 mm
+CORNER_IN = 1.5        # +X bottom corner lip runs full depth this far in past the board edge,
+                       # stopping 0.8 mm short of the Ethernet jack
 R_OUT = 3.0            # outer corner radius
 BACK_CH = 1.0          # chamfer on the chest-side edge
+STOPBAR_Z = (1.0, 9.0)  # cover bar across the case front at the port end (lower fan starts at 11.5)
 
 # --- Fasteners (M3 screws into captive nuts) ---
 M3_HOLE = 3.4
@@ -118,6 +126,45 @@ TOOTH_H = 0.8
 HEAD_WALL = 2.0
 RIBBON_GAP = 19.0
 
+# --- Intel RealSense D435i (D400 datasheet 337029-017: table 3-52, figure 10-9) ---
+RS_W = 90.0
+RS_H = 25.0
+RS_D = 25.05
+RS_M3_PITCH = 45.0     # two M3 threads on the back, at mid-height
+RS_M3_DEPTH = 3.0      # max screw insertion; an M3x6 countersunk through the shoe goes in 2.5
+RS_Z = 10.0            # camera centre above the shell ledge; its top edge stays below the fan grille
+CABLE_D = 4.5          # USB cable jacket diameter. MEASURE YOURS
+
+# --- D435i dock (on the cover) and shoe (on the camera) ---
+DOCK_FLOOR = 3.0       # plastic between the cover and the shoe
+DOCK_TOP = 22.0        # stays below the fan grille and the GPIO slot
+SHOE_T = 3.5
+SHOE_H = 20.0
+SHOE_W = 60.0          # wide (dock-side) face; the sides slope 45 deg
+SHOE_PROUD = 0.4       # shoe stands this far out of the dock, so only the shoe touches the camera
+SLIDE_CLR = 0.2
+CSK_D = 6.6            # M3 countersunk head
+PRONG_X = 5.0          # outer faces of the two detent prongs
+PRONG_T = 1.6
+PRONG_L = 15.0
+PRONG_CLR = 0.25
+BUMP = 0.8             # detent height = how far each prong bends as the shoe passes
+BUMP_FLAT = 0.8
+DETENT_PRELOAD = 0.25  # seated, the prongs still push the shoe down onto its stop
+CLIP_X = (19.0, 31.0)  # cable clips under the dock, one per side
+CLIP_WALL = 1.2
+CLIP_DEPTH = 12.0      # deep enough for two passes of cable
+CLIP_LIP = 1.0
+TIE_SLOT = (3.0, 10.0)  # for a velcro tie around spare cable
+# shelf under the camera, screwed into its 1/4-20 tripod thread (bottom centre, fig. 10-9).
+# The thread's depth position is not dimensioned, so the hole is a slot along the depth.
+SHELF_T = 4.0
+SHELF_HALF = 14.0      # stays inside the cable clips (CLIP_X)
+SHELF_GAP = 0.2        # under the camera; the screw pulls it down onto the shelf
+SHELF_LEN = 22.0       # from the camera back; the camera is 25 deep
+TRIPOD_SLOT = (8.0, 17.0)   # slot ends, from the camera back
+TRIPOD_D = 6.8         # 1/4" clearance
+
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
 # ============================================================================
 
@@ -159,6 +206,17 @@ EAR_IN = CAM_W / 2 + CAM_CLR + HEAD_WALL + 0.3 + TOOTH_H
 HX = EAR_IN + EAR_T
 AXIS_Z = Z_TOP + AXIS_UP
 
+DOCK_HALF = OX + RAIL_X                 # same width as the strap rails
+DOCK_Y = Y_FRONT + DOCK_FLOOR           # floor of the dovetail slot
+DOCK_FRONT = DOCK_Y + SHOE_T - SHOE_PROUD
+RS_BACK = DOCK_Y + SHOE_T               # back face of the camera
+SHOE_Z0 = RS_Z - SHOE_H / 2             # the stop the shoe lands on
+BUMP_Z = SHOE_Z0 + PRONG_L - 3.0
+SHELF_TOP = RS_Z - RS_H / 2 - SHELF_GAP
+SHELF_BOT = SHELF_TOP - SHELF_T
+CLIP_SLOT_Z = (SHELF_BOT - 0.3 - CABLE_D, SHELF_BOT - 0.3)   # the cable runs under the shelf
+CLIP_Y = (Y_FRONT + 1.6, Y_FRONT + 1.6 + CLIP_DEPTH)
+
 
 def box(x0, x1, y0, y1, z0, z1):
     return (cq.Workplane("XY").box(x1 - x0, y1 - y0, z1 - z0, centered=False)
@@ -176,6 +234,25 @@ def cyl_x(r, x0, x1, y, z):
 
 def cyl_y(r, y0, y1, x, z):
     return cq.Workplane("XZ").circle(r).extrude(-(y1 - y0)).translate((x, y0, z))
+
+
+def prism_x(pts_yz, x0, x1):
+    return cq.Workplane("YZ").polyline(pts_yz).close().extrude(x1 - x0).translate((x0, 0, 0))
+
+
+def prism_y(pts_xz, y0, y1):
+    return cq.Workplane("XZ").polyline(pts_xz).close().extrude(-(y1 - y0)).translate((0, y0, 0))
+
+
+def prism_z(pts_xy, z0, z1):
+    return cq.Workplane("XY").polyline(pts_xy).close().extrude(z1 - z0).translate((0, 0, z0))
+
+
+def csk_y(x, y, z, d):
+    """M3 countersink with the head face at y, narrowing along d * Y."""
+    cone = cq.Solid.makeCone(CSK_D / 2, M3_HOLE / 2, (CSK_D - M3_HOLE) / 2,
+                             cq.Vector(x, y, z), cq.Vector(0, d, 0))
+    return cq.Workplane("XY").newObject([cone])
 
 
 def side(s, a, b):
@@ -245,7 +322,8 @@ def make_tray():
             t = t.cut(box(xa, xb, Y_SPLIT - 9 - M3_NUT_T / 2, Y_SPLIT - 9 + M3_NUT_T / 2,
                           zp - M3_NUT_AF / 2, zp + M3_NUT_AF / 2))
     t = t.cut(box(-PW / 2, PW / 2, BACK, Y_SPLIT + 1, 0, PL))                    # pocket
-    t = t.cut(box(-PW / 2, PW / 2, BACK + STOP_H, Y_SPLIT + 1, ZB - 1, 0.01))    # open bottom
+    # open bottom, except the +X corner beside the Ethernet jack, which stays closed full depth
+    t = t.cut(box(-PW / 2, X_HDMI_EDGE - CORNER_IN, BACK + STOP_H, Y_SPLIT + 1, ZB - 1, 0.01))
     return t
 
 
@@ -260,6 +338,9 @@ def make_cover(springs=True):
     y0, y1, y2 = Y_SPLIT, Y_SPLIT + FRONT_GAP, Y_FRONT
     c = rbox(-OX, OX, y0, y2, ZB, Z_TOP, R_OUT).faces(">Y").chamfer(BACK_CH)
     c = c.cut(box(-PW / 2, PW / 2, y0 - 1, y1, ZB - 1, PL))      # leaves side + top skirts
+    # bottom front stop: across the case face above the ports, below the lower fan, so the
+    # bottom end cannot swing forward off the ledge; 1 mm clear of a 24 mm case
+    c = c.union(box(-PW / 2, PW / 2, y0, y1 + 0.01, STOPBAR_Z[0], STOPBAR_Z[1]))
     # solid block under the outer hinge ear (it overhangs the side wall)
     c = c.union(box(OX - 0.01, X_CAM + HX, y0, y2, PL - 6, Z_TOP))
     for s in (-1, 1):                                            # screw pads
@@ -365,6 +446,71 @@ def place_head(h, tilt_deg=0.0):
     return h.rotate((0, 0, 0), (1, 0, 0), -tilt_deg).translate((X_CAM, AXIS_Y, AXIS_Z))
 
 
+# ------------------------------------------------------------------ REALSENSE DOCK + SHOE
+def dovetail(half, z0, z1):
+    """45-degree dovetail running along Z, wide face on the dock floor."""
+    return prism_z([(-half, DOCK_Y), (half, DOCK_Y),
+                    (half - SHOE_T, RS_BACK), (SHOE_T - half, RS_BACK)], z0, z1)
+
+
+def detent(s, x, z, grow=0.0):
+    """Outline (XZ) of a detent bump on the face x of side s; grow lengthens it for the recess."""
+    top = z + 2 * BUMP + BUMP_FLAT + grow
+    return [(s * x, z), (s * (x + BUMP), z + BUMP), (s * (x + BUMP), top - BUMP), (s * x, top)]
+
+
+def make_rs_dock(detents=True):
+    """Bolts to the cover front with the two lower cover screws. The shoe on the camera
+    slides down the dovetail onto a stop; two prongs click into the shoe and hold it."""
+    y0, yf = Y_FRONT, DOCK_FRONT
+    d = rbox(-DOCK_HALF, DOCK_HALF, y0, yf, ZB, DOCK_TOP, 2.0)
+    d = d.cut(dovetail(SHOE_W / 2 + SLIDE_CLR, SHOE_Z0, DOCK_TOP + 1))
+    win = PRONG_X + BUMP + 1.2                           # window the prongs flex in
+    d = d.cut(box(-win, win, y0 - 1, yf + 1, SHOE_Z0, SHOE_Z0 + PRONG_L + 2))
+    lip_z, lip_y = CLIP_SLOT_Z[0], CLIP_Y[1]
+    for s in (-1, 1):
+        xa, xb = side(s, PRONG_X - PRONG_T, PRONG_X)
+        d = d.union(box(xa, xb, y0, yf, SHOE_Z0 - 0.01, SHOE_Z0 + PRONG_L))
+        if detents:
+            d = d.union(prism_y(detent(s, PRONG_X - 0.01, BUMP_Z), y0, yf))
+        # cable clip: a slot open to the front, the cable snaps in past a lip on the free wall
+        xa, xb = side(s, *CLIP_X)
+        clip = box(xa, xb, y0, lip_y, lip_z - CLIP_WALL, ZB + 0.01)
+        clip = clip.cut(box(xa - 1, xb + 1, CLIP_Y[0], lip_y + 1, *CLIP_SLOT_Z))
+        clip = clip.union(prism_x([(lip_y - 3 * CLIP_LIP, lip_z - 0.01), (lip_y - 2 * CLIP_LIP, lip_z + CLIP_LIP),
+                                   (lip_y - CLIP_LIP, lip_z + CLIP_LIP), (lip_y, lip_z - 0.01)], xa, xb))
+        d = d.union(clip)
+        d = d.cut(cyl_y(M3_HOLE / 2, y0 - 1, yf + 1, s * SCREW_X, PAD_Z[0]))
+        d = d.cut(csk_y(s * SCREW_X, yf + 0.01, PAD_Z[0], -1))
+        xa, xb = side(s, DOCK_HALF - 2.2 - TIE_SLOT[0], DOCK_HALF - 2.2)
+        d = d.cut(box(xa, xb, y0 - 1, yf + 1, SHOE_Z0 + 1, SHOE_Z0 + 1 + TIE_SLOT[1]))
+    # shelf under the camera: a 1/4-20 screw from below through the slot locks it on
+    d = d.union(rbox(-SHELF_HALF, SHELF_HALF, y0, RS_BACK + SHELF_LEN, SHELF_BOT, SHELF_TOP, 1.0))
+    r = TRIPOD_D / 2
+    d = d.cut(box(-r, r, RS_BACK + TRIPOD_SLOT[0] + r, RS_BACK + TRIPOD_SLOT[1] - r, SHELF_BOT - 1, SHELF_TOP + 1))
+    for ys in (TRIPOD_SLOT[0] + r, TRIPOD_SLOT[1] - r):
+        d = d.cut(cq.Workplane("XY").circle(r).extrude(SHELF_T + 2)
+                  .translate((0, RS_BACK + ys, SHELF_BOT - 1)))
+    return d
+
+
+def make_rs_shoe():
+    """Stays on the camera: 2 x M3x6 countersunk into the two threads on its back.
+    Modelled where it sits when docked."""
+    half = SHOE_W / 2
+    sh = dovetail(half, SHOE_Z0, SHOE_Z0 + SHOE_H)
+    slot = PRONG_X + PRONG_CLR
+    sh = sh.cut(box(-slot, slot, DOCK_Y - 1, RS_BACK + 1, SHOE_Z0 - 1, SHOE_Z0 + PRONG_L + 1.5))
+    recess_z = BUMP_Z + PRONG_CLR + DETENT_PRELOAD
+    for s in (-1, 1):
+        sh = sh.cut(prism_y(detent(s, slot - 0.01, recess_z, grow=0.6), DOCK_Y - 1, RS_BACK + 1))
+        sh = sh.cut(prism_y([(s * (half + 0.1), SHOE_Z0 - 0.1), (s * (half - 3.0), SHOE_Z0 - 0.1),
+                             (s * (half + 0.1), SHOE_Z0 + 6.0)], DOCK_Y - 1, RS_BACK + 1))   # lead-in
+        sh = sh.cut(cyl_y(M3_HOLE / 2, DOCK_Y - 1, RS_BACK + 1, s * RS_M3_PITCH / 2, RS_Z))
+        sh = sh.cut(csk_y(s * RS_M3_PITCH / 2, DOCK_Y - 0.01, RS_Z, 1))
+    return sh
+
+
 # ------------------------------------------------------------------ COUPON
 def fit_A_pocket_ring():
     """4 mm outline of the pocket. Lay the case in it, ports over the closed end."""
@@ -393,8 +539,12 @@ if __name__ == "__main__":
     export(cover.rotate((0, 0, 0), (1, 0, 0), -90), "cover_print")
     export(head.rotate((0, 0, 0), (1, 0, 0), -90), "cam_head_print")
     export(fit_A_pocket_ring().rotate((0, 0, 0), (1, 0, 0), 90), "fit_A_pocket_ring", step=False)
+    dock, shoe = make_rs_dock(), make_rs_shoe()          # both print back-down
+    export(dock.rotate((0, 0, 0), (1, 0, 0), 90), "rs_dock_print")
+    export(shoe.rotate((0, 0, 0), (1, 0, 0), 90), "rs_shoe_print")
     asm = (cq.Assembly().add(tray, name="tray").add(cover, name="cover")
-           .add(place_head(head, 15), name="cam_head"))
+           .add(place_head(head, 15), name="cam_head")
+           .add(dock, name="rs_dock").add(shoe, name="rs_shoe"))
     asm.export(os.path.join(OUT, "assembly_as_worn.step"))
     print("pocket %.1f x %.1f x %.1f | body %.1f wide, %.1f deep, %.1f tall"
           % (PW, PL, POCKET_T, 2 * (OX + RAIL_X), Y_FRONT, Z_TOP - ZB))

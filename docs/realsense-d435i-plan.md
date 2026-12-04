@@ -97,8 +97,9 @@ Rules to keep it that way:
 > **Status, 16 Nov 2026:** `depth.py`, its tests and the `main.py` hook are in.
 > `pyrealsense2` has no build for the Pi's Python 3.13, so depth is read from
 > the camera's V4L2 node with `v4l2-ctl` instead; no udev rule or sudo needed.
-> The measured path lives in `depth.py`, not `distance.py`. Still open: the
-> power measurements, a rigid mount, alignment calibration and the soak test.
+> The measured path lives in `depth.py`, not `distance.py`. The mount is
+> designed (`hardware/chest_pod_v0.6`, "RealSense D435i dock") but not yet printed.
+> Still open: the power measurements, alignment calibration and the soak test.
 
 | File | Change |
 |---|---|
