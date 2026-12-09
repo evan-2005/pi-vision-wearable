@@ -73,11 +73,13 @@ Tray prints back-down, cover and camera head front-down, as on the v0.5 plate.
 
 ## Assembly
 
+**Step-by-step pictures: [ASSEMBLY.md](ASSEMBLY.md).** Short version:
+
 1. Slide the 4 nuts into the pillar slots.
 2. Stand the case in the tray, ports toward the open bottom, USB-C facing the left-wall window.
 3. Lay the ribbon up the left column on top of the case. Store the spare length as one flat S-fold there.
 4. Screw the camera into the head, plug the ribbon in from below, bolt the head between the ears with the ribbon behind the bolt.
-5. Lower the cover; the ribbon slides into the open-backed slit. Fit the 4 screws.
+5. Lower the cover; the ribbon slides into the open-backed slit. Fit the 4 screws (with the RealSense dock: top 2 only, the dock's M3×25 screws take the bottom 2).
 6. Thread the band: in front of each bar, through the slot, across the back of the pod.
 
 ## RealSense D435i dock (add-on)
@@ -131,6 +133,7 @@ There is a clip and a tie slot on both sides, so the route works whichever end t
 ```
 pip install cadquery trimesh matplotlib
 python chestpod.py && python check.py && python plates.py
+python build_guide.py   # optional: ASSEMBLY.md pictures + out/build_guide.pdf
 ```
 
 `check.py` fails if the case, plugs, ribbon, button wires or camera collide with any part, at tilts from -15° to 45°.
