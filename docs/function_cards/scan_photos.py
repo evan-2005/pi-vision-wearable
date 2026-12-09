@@ -12,10 +12,14 @@ import json
 import cv2
 import numpy as np
 import pytesseract
-from PIL import Image, ImageDraw, ImageEnhance
+from PIL import Image, ImageDraw
 
-import build_cards as B  # fonts; also puts the repo root on sys.path
-from fypvision import currency, emotion, ocr  # noqa: E402
+import sys
+
+import build_cards as B  # fonts and paths
+
+sys.path.insert(0, str(B.ROOT))
+from fypvision import currency, distance, emotion, finder, ocr, textregions  # noqa: E402
 
 FACE_PHOTO, NOTE_PHOTO = B.CAPTURES / "group.jpg", B.CAPTURES / "rm20.jpg"
 CYAN, AMBER, WHITE, DIM = (0, 229, 255), (255, 184, 0), (255, 255, 255), (150, 160, 170)
@@ -24,14 +28,8 @@ ISSUER_WORDS = {"bank", "negara", "malaysia", "ringgit"}
 
 # ---------------------------------------------------------------- drawing
 def device_look(bgr):
-    """Cooler, darker frame with faint scanlines, so the overlay reads as the device's view."""
-    im = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
-    im = ImageEnhance.Brightness(ImageEnhance.Color(im).enhance(0.55)).enhance(0.8)
-    im = Image.blend(im, Image.new("RGB", im.size, (0, 40, 60)), 0.18)
-    d = ImageDraw.Draw(im, "RGBA")
-    for y in range(0, im.height, 4):
-        d.line((0, y, im.width, y), fill=(0, 0, 0, 28))
-    return im
+    """The photo as it is, ready to draw on."""
+    return Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
 
 def brackets(d, box, colour, width=4):
@@ -162,7 +160,101 @@ def scan_note():
     return {"said": said, "read": read}
 
 
+# ---------------------------------------------------------------- text
+TEXT_PHOTO = B.CAPTURES / "library.jpg"  # 16:9 crop of the subject list, scaled to camera size
+OUT_WIDTH = 1280  # every overlay below is drawn at this width
+HUD = 27  # label size that matches the ~950 px face and note crops once panels are scaled alike
+
+
+def scan_text():
+    """Every block the text reader finds, marked read or not, plus what it says."""
+    bgr = cv2.imread(str(TEXT_PHOTO))
+    said = ocr.run_ocr(bgr)
+    gray = ocr._ocr_gray(bgr)
+    groups = textregions._group(textregions.find_lines(gray), gray.shape)
+
+    k = OUT_WIDTH / bgr.shape[1]
+    im = device_look(cv2.resize(bgr, None, fx=k, fy=k, interpolation=cv2.INTER_AREA))
+    d = ImageDraw.Draw(im, "RGBA")
+    read = 0
+    for members in groups:
+        pts = np.vstack([textregions._corners(m, 0.0, 0.0) for m in members])
+        box = cv2.boxPoints(cv2.minAreaRect(pts.astype(np.float32))) * k
+        block = textregions._extract(gray, members)
+        text = ocr.score_words(ocr._tesseract_words(block.image, ocr.OCR_PSM))[1] if block else ""
+        read += bool(text)
+        colour = CYAN if text else DIM
+        d.polygon([tuple(p) for p in box], outline=colour, width=4)
+        words = text.split()
+        label = " ".join(words[:3]) + (" …" if len(words) > 3 else "") if text else "not read"
+        top = min(p[1] for p in box)  # label beside the block so it never hides the words
+        chip(d, int(max(p[0] for p in box)) + 16, int(top) + 50, label, colour, size=HUD)
+
+    chip(d, 14, 14, "TEXT MODE", WHITE, size=HUD, above=False)
+    chip(d, 14, im.height - 14, f"{len(groups)} BLOCKS · {read} READ", WHITE, size=HUD)
+    im.save(B.CAPTURES / "text_scan.jpg", quality=92)
+    return {"said": said, "blocks": {"read": read, "found": len(groups)}}
+
+
+# ---------------------------------------------------------------- scene and find
+SCENE_PHOTO = B.CAPTURES / "scene.jpg"  # the device's own frame, 16 Nov 2026
+# What YOLOv8n reported for that frame, read off the device's report image
+# (test-shots/2026-11-16/detection-sidebyside.jpg).
+# Keyboard and desk ("bed") were also detected; left off to keep the panel clear,
+# and the sentence below is worked out for only these two.
+SCENE_DETECTIONS = [
+    {"label": "person", "conf": 0.86, "distance_m": 4.0, "distance_is_max": False,
+     "box": (56, 0, 367, 391)},
+    {"label": "bottle", "conf": 0.79, "distance_m": 1.1, "distance_is_max": False,
+     "box": (640, 57, 713, 317)},
+]
+
+
+def scene_phrase(dets, width):
+    """main.build_detection_phrase, the device's own scene sentence; Pi-only modules stubbed."""
+    from unittest import mock
+    for name in ("picamera2", "libcamera", "piper", "ultralytics"):
+        sys.modules.setdefault(name, mock.MagicMock())
+    import main
+    return main.build_detection_phrase(dets, width)
+
+
+def detection_overlay(dets, mode, footer, highlight=None):
+    im = device_look(cv2.imread(str(SCENE_PHOTO)))
+    d = ImageDraw.Draw(im, "RGBA")
+    for det in dets:
+        colour = AMBER if det["label"] == highlight else CYAN
+        brackets(d, det["box"], colour, width=5)
+    for det in dets:
+        colour = AMBER if det["label"] == highlight else CYAN
+        x0, y0 = det["box"][:2]
+        text = f"{det['label']} {det['conf'] * 100:.0f}%  ~{det['distance_m']:.1f} m"
+        _, cy0, cx1, _ = chip(d, x0 + 6, max(y0, 56) + 44, text, colour, size=HUD)
+        bar(d, x0 + 6, cy0 - 10, cx1 - x0 - 6, det["conf"], colour)
+    chip(d, 14, 14, mode, WHITE, size=HUD, above=False)
+    chip(d, 14, im.height - 14, footer, WHITE, size=HUD)
+    return im
+
+
+def scan_scene():
+    detection_overlay(SCENE_DETECTIONS, "SCENE MODE",
+                      f"{len(SCENE_DETECTIONS)} OBJECTS").save(B.CAPTURES / "scene_scan.jpg", quality=92)
+    return {"said": scene_phrase(SCENE_DETECTIONS, cv2.imread(str(SCENE_PHOTO)).shape[1])}
+
+
+def scan_find():
+    target = finder.normalise_target("where is my bottle")
+    width = cv2.imread(str(SCENE_PHOTO)).shape[1]
+    said = finder.find_in_detections(SCENE_DETECTIONS, target, width,
+                                     distance.describe_direction, distance.describe_distance)
+    bottles = [det for det in SCENE_DETECTIONS if det["label"] == target]
+    detection_overlay(bottles, f"FIND MODE: {target.upper()}",
+                      said.rstrip(".").upper(), highlight=target).save(B.CAPTURES / "find_scan.jpg", quality=92)
+    return {"said": said}
+
+
 if __name__ == "__main__":
-    results = {"face": scan_faces(), "note": scan_note()}
+    results = {"scene": scan_scene(), "find": scan_find(), "face": scan_faces(),
+               "note": scan_note(), "text": scan_text()}
     (B.CAPTURES / "scan_results.json").write_text(json.dumps(results, indent=2))
     print(json.dumps(results, indent=2))

@@ -1,4 +1,10 @@
 {
+  "scene": {
+    "said": "1 person and 1 bottle ahead. Nearest bottle straight ahead, about a metre."
+  },
+  "find": {
+    "said": "Bottle straight ahead, about a metre."
+  },
   "face": {
     "said": "4 faces. The nearest are someone who looks neutral, someone who looks neutral and someone who looks happy.",
     "faces": [
@@ -23,5 +29,12 @@
   "note": {
     "said": "This looks like a 20 ringgit note.",
     "read": "AWAYS BANK NEGARA MALAYSIA 20 WANG KERTAS DIPERLAKUKAN DENGAN WILAL RINGGIT MaLaysiA"
+  },
+  "text": {
+    "said": "Naval Science Newspapers Nuclear engineering Nursing Nutrition Occult Sciences Ocean Engineering",
+    "blocks": {
+      "read": 2,
+      "found": 2
+    }
   }
 }

@@ -12,12 +12,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-from fypvision import distance, finder  # noqa: E402  (real phrasing for the find card)
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "out"
-SHOTS = ROOT / "test-shots"
 CAPTURES = HERE / "captures"
 PHOTO_LABEL = "ON A PHONE PHOTO"
 PHOTO_SOURCE = "Phone photo, run through the device code on a laptop"
@@ -60,28 +57,6 @@ def text_block(draw, xy, text, fnt, width, fill=INK, gap=1.25):
 
 
 # ---------------------------------------------------------------- captures
-def crop(path, box):
-    return Image.open(path).convert("RGB").crop(box)
-
-
-def find_capture():
-    """Full-res frame with only the bottle boxed, plus the sentence the finder code gives."""
-    img = Image.open(SHOTS / "2026-11-16/ocr-frame.jpg").convert("RGB")
-    box = (1150, 103, 1285, 571)  # YOLOv8n's bottle box from detection-annotated.jpg, at full res
-    det = [{"label": "bottle", "box": box, "conf": 0.79, "distance_m": 1.1}]
-    said = finder.find_in_detections(det, finder.normalise_target("where is my bottle"),
-                                     img.width, distance.describe_direction,
-                                     distance.describe_distance)
-    d = ImageDraw.Draw(img)
-    d.rectangle(box, outline=HOLD, width=9)
-    label = "bottle 0.79  ~1.1m"
-    f = font("segoeuib.ttf", 46)
-    tw = d.textlength(label, font=f)
-    d.rectangle((box[0], box[1] - 62, box[0] + tw + 24, box[1]), fill=HOLD)
-    d.text((box[0] + 12, box[1] - 60), label, font=f, fill="white")
-    return img, said
-
-
 def scan_result(key):
     """Overlay image and result that scan_photos.py saved for one photo ("face" or "note")."""
     results = json.loads((CAPTURES / "scan_results.json").read_text())
@@ -240,42 +215,41 @@ def render(c):
 
 # ---------------------------------------------------------------- the cards
 def cards():
-    find_img, find_said = find_capture()
+    find_img, find = scan_result("find")
+    scene_img, scene = scan_result("scene")
     face_img, face = scan_result("face")
     note_img, note = scan_result("note")
+    text_img, text = scan_result("text")
     spoken = min(len(face["faces"]), 3)
     voice_steps = ("Listen", "Headset mic, offline Vosk speech recognition")
     return [
         dict(num="01", title="Describe the scene", gesture="Press once", colour=PRESS,
              badge="1\u00d7", pulses=[(30, 70)], timing="acted on 0.4 s after release",
              trigger_note="The everyday action: what is around me, and how far away.",
-             image=crop(SHOTS / "2026-11-16/detection-sidebyside.jpg", (1286, 0, 2566, 720)),
-             caption="YOLOv8n found a person, a bottle, a keyboard and the desk (read as a "
-                     "\u201cbed\u201d at low confidence), each with an estimated distance.",
-             source="Real capture from the device, 16 Nov 2026",
+             image=scene_img,
+             caption="YOLOv8n found a person and a bottle, each with an estimated distance, and it names the nearest.",
+             source="Real device frame, 16 Nov 2026; keyboard and desk detections left off",
              steps=[("Capture", "Camera Module 3 frame, 2304\u00d71296"),
                     ("Detect objects", "YOLOv8n on NCNN, about 85 ms on the Pi 5 CPU"),
                     ("Measure distance", "RealSense depth if plugged in, else box size"),
                     ("Build a sentence", "Count by class, name the nearest one"),
                     ("Speak", "Piper voice to the Bluetooth headset")],
-             said_label="DEVICE SAID",
-             said="1 person, 1 bottle, 1 keyboard and 1 bed ahead. Nearest bed straight ahead, less than a metre.",
+             said_label="IT SAYS", said=scene["said"],
              notes=[("Directions", "\u201cto your left\u201d, \u201cstraight ahead\u201d or "
                                    "\u201cto your right\u201d, by where the object sits in the frame.")]),
         dict(num="02", title="Read text", gesture="Press twice, or hold and say \u201cread this\u201d",
              colour=DOUBLE, badge="2\u00d7", pulses=[(30, 60), (100, 130)],
              timing="two presses within 0.4 s",
              trigger_note="Works without speech, for signs, labels and book pages.",
-             image=crop(SHOTS / "2026-12-04/ocr-blocks.jpg", (0, 42, 1382, 778)),
-             caption="Every text block it found. Green was read; red and orange were rejected. "
-                     "The card lay sideways, so it read the frame again turned 90\u00b0.",
-             source="Real capture from the device, 4 Dec 2026",
+             image=text_img,
+             caption="It found the two blocks of subject names, levelled each one and read them top to bottom, starting with “Naval Science”.",
+             source="Library subject guide, phone photo cropped to the camera's 16:9 frame; run through the device code",
              steps=[("Lock focus", "One autofocus cycle, wait for it to settle"),
                     ("Find text blocks", "Line-shaped blobs grouped into blocks"),
                     ("Level each block", "Rotate flat, scale letters to a readable size"),
                     ("Read", "Tesseract on each block, in parallel"),
                     ("Filter", "Drop low-confidence words and noise")],
-             said_label="DEVICE SAID", said="Race Recreation PN2000-3299 BT, BV",
+             said_label="IT SAYS", said=text["said"],
              notes=[("Tip", "Hold text 20\u201330 cm from the camera. Small print at arm\u2019s "
                             "length is the current limit.")]),
         dict(num="03", title="Find an object", gesture="Hold, then ask for it", colour=HOLD,
@@ -290,7 +264,7 @@ def cards():
                     ("Detect objects", "YOLOv8n, keep only bottles"),
                     ("Pick the nearest", "Closest match, or most confident"),
                     ("Speak", "Direction plus rough distance")],
-             said_label="IT SAYS FOR THIS FRAME", said=find_said,
+             said_label="IT SAYS FOR THIS FRAME", said=find["said"],
              notes=[("If it is not there", "\u201cNo bottle in view.\u201d"),
                     ("Can find", "phone, bottle, cup, chair, bag, laptop, book, people and more")]),
         dict(num="04", title="Read a facial expression", gesture="Hold, then ask how they look",

@@ -12,24 +12,23 @@ GREY, PANEL_BG = "#5F6368", "#F2F2F2"
 
 
 def panels():
-    find_img, find_said = B.find_capture()
+    find_img, find = B.scan_result("find")
+    scene_img, scene = B.scan_result("scene")
     face_img, face = B.scan_result("face")
     note_img, note = B.scan_result("note")
-    s = B.SHOTS
+    text_img, text = B.scan_result("text")
     return [
         ("Describe the scene", "Press",
-         B.crop(s / "2026-11-16/detection-sidebyside.jpg", (1286, 0, 2566, 720)),
-         "1 person, 1 bottle, 1 keyboard and 1 bed ahead. Nearest bed straight ahead, less than a metre."),
-        ("Read text aloud", "Double press",
-         B.crop(s / "2026-12-04/ocr-blocks.jpg", (0, 42, 1382, 778)),
-         "Race Recreation PN2000-3299 BT, BV"),
-        ("Find an object", "Hold, say “where is my bottle?”", find_img, find_said),
+         scene_img, scene["said"]),
+        ("Read text aloud", "Double press*",
+         text_img, text["said"]),
+        ("Find an object", "Hold, say “where is my bottle?”", find_img, find["said"]),
         ("Identify a banknote", "Hold, say “what note is this?”*", note_img, note["said"]),
         ("Read a facial expression", "Hold, say “how do they look?”*", face_img, face["said"]),
     ]
 
 
-CREDIT = ("* Phone photos run through the device’s own banknote and face code on a laptop; "
+CREDIT = ("* Phone photos run through the device’s own text, banknote and face code on a laptop; "
           "the overlays show only what that code found.")
 
 
