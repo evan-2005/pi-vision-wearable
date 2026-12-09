@@ -333,7 +333,9 @@ def run_ocr_sparse(frame_bgr) -> str:
     tokens = _sparse_read(gray, (0, 180))
     if not any(t.isdigit() for t in tokens):
         tokens += _sparse_read(gray, (90, 270))
-    if not tokens and region is not None:
-        tokens = _sparse_read(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY),
-                              (0, 180))
+    # No number means the crop likely missed the note (an orange RM20 is
+    # masked as skin), so read the whole frame too.
+    if not any(t.isdigit() for t in tokens) and region is not None:
+        tokens += _sparse_read(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY),
+                               (0, 180))
     return " ".join(tokens) if tokens else NO_TEXT_PHRASE

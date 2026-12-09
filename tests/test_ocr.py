@@ -121,3 +121,14 @@ def test_blocks_not_started_by_the_deadline_are_left_unread(monkeypatch):
     monkeypatch.setattr(ocr, "_tesseract_words",
                         lambda image, psm: [("word", 95)])
     assert ocr._read_blocks([0, 1, 2], deadline=0) == []
+
+
+def test_note_crop_with_no_number_falls_back_to_the_whole_frame(monkeypatch):
+    # An orange RM20 is masked as skin, so the crop misses the note and reads
+    # junk; the whole frame still holds the value.
+    frame = np.zeros((400, 600, 3), np.uint8)
+    monkeypatch.setattr(ocr, "find_note_region", lambda f: f[:100, :100])
+    monkeypatch.setattr(ocr, "_sparse_read", lambda gray, angles: (
+        ["BANK", "NEGARA", "20"] if gray.shape == (400, 600) else ["AWAYS"]))
+
+    assert "20" in ocr.run_ocr_sparse(frame).split()
