@@ -102,17 +102,18 @@ DETECT_CONF        = 0.40    # min confidence for detections to be spoken
 SAVE_REPORTS       = os.environ.get("FYP_REPORT", "1") != "0"
 MAX_SPOKEN_CLASSES = 4       # don't overwhelm the listener
 
-# The camera sits upside-down in the wearable's housing, so every frame is
-# turned the right way up at capture. Without this the detector sees inverted
-# people and furniture, and "to your left" comes out as "to your right".
+# The chest pod v0.6.1 camera head holds the camera the right way up, so no
+# turn is needed; an older mount that held it upside-down needs 180. A wrong
+# value makes the detector see inverted people and furniture, and "to your
+# left" comes out as "to your right".
 _VALID_ROTATIONS = (0, 90, 180, 270)
-_ROTATION_SETTING = os.environ.get("FYP_CAMERA_ROTATION", "180")
+_ROTATION_SETTING = os.environ.get("FYP_CAMERA_ROTATION", "0")
 if _ROTATION_SETTING in {str(r) for r in _VALID_ROTATIONS}:
     CAMERA_ROTATION = int(_ROTATION_SETTING)
 else:
     print(f"[CAMERA] ignoring FYP_CAMERA_ROTATION={_ROTATION_SETTING!r}; "
-          f"must be one of {_VALID_ROTATIONS}. Using 180.")
-    CAMERA_ROTATION = 180
+          f"must be one of {_VALID_ROTATIONS}. Using 0.")
+    CAMERA_ROTATION = 0
 
 USE_GPIO_BUTTON = os.environ.get("FYP_USE_GPIO", "0") == "1"
 BUTTON_GPIO     = 17

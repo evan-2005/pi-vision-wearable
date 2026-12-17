@@ -101,8 +101,9 @@ garbage on real-world captures, so the OCR path does several things:
   block cropped, rotated level and scaled to a letter size Tesseract likes.
   Each block is then read on its own (`fypvision/ocr.py`). A page or sign
   now reads in 2-8 seconds, level or tilted up to 45°.
-- **Upright frames.** The camera sits upside-down in the housing, so every
-  frame is rotated 180° at capture (`FYP_CAMERA_ROTATION`). If nothing reads
+- **Upright frames.** The chest pod v0.6.1 holds the camera the right way
+  up; a mount that holds it upside-down sets `FYP_CAMERA_ROTATION=180` so
+  every frame is turned upright at capture. If nothing reads
   the right way up, the text-like blocks are read once more upside-down, for
   a page held the wrong way round. Tesseract's own orientation detector is
   not used - it once read "2019" as an upside-down "6LOZ".
@@ -300,7 +301,7 @@ editing code.
 | `FYP_REPORT_DIR` | `~/fyp/reports` | Where report images go |
 | `FYP_CURRENCY` | `MYR` | Which currency to recognise |
 | `FYP_LISTEN_SECONDS` | `5` | Longest the microphone stays open |
-| `FYP_CAMERA_ROTATION` | `180` | Degrees to turn each frame so it is upright (`0` if the camera is mounted the right way up) |
+| `FYP_CAMERA_ROTATION` | `0` | Degrees to turn each frame so it is upright (`180` if the camera is mounted upside-down) |
 | `FYP_DEPTH_OFFSET_X`, `FYP_DEPTH_OFFSET_Y` | `0` | Depth-camera alignment, in depth-image pixels (see calibration below) |
 | `FYP_DEPTH_ROTATION` | `0` | `180` if the depth camera is mounted upside-down |
 | `FYP_DEPTH_HFOV` | `87` | Horizontal field of view of the depth image, in degrees |
