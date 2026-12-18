@@ -132,3 +132,39 @@ def test_note_crop_with_no_number_falls_back_to_the_whole_frame(monkeypatch):
         ["BANK", "NEGARA", "20"] if gray.shape == (400, 600) else ["AWAYS"]))
 
     assert "20" in ocr.run_ocr_sparse(frame).split()
+
+
+@pytest.mark.parametrize("reads, expected", [
+    ([("5", 95)], ["5"]),
+    ([("5", 85)], []),                    # numbers need the higher bar
+    ([("1", 93)], []),                    # a lone "1" is any thin stroke
+    ([("2", 99)], []),                    # not a denomination
+    ([("5", 95), ("20", 96)], []),        # two values: say none
+    ([("20", 95), ("20", 91), ("5", 40)], ["20"]),
+])
+def test_numeral_values_only_trust_one_sure_denomination(reads, expected):
+    assert ocr._numeral_values(reads) == expected
+
+
+def test_note_region_prefers_a_note_shaped_blob_over_a_bigger_one():
+    frame = np.full((720, 1280, 3), 255, np.uint8)
+    # Bigger, irregular, saturated blob (a cushion) and a smaller 2:1 note.
+    cv2.circle(frame, (250, 400), 170, (200, 60, 60), -1)
+    cv2.rectangle(frame, (700, 300), (1000, 450), (60, 200, 60), -1)
+
+    region = ocr.find_note_region(frame)
+
+    h, w = region.shape[:2]
+    assert 1.6 <= w / h <= 2.6 and w < 400
+
+
+def test_numeral_pass_runs_only_when_a_note_was_found_without_a_number(monkeypatch):
+    frame = np.zeros((400, 600, 3), np.uint8)
+    monkeypatch.setattr(ocr, "_sparse_read", lambda gray, angles: ["BANK"])
+    monkeypatch.setattr(ocr, "_read_numerals", lambda gray: ["5"])
+
+    monkeypatch.setattr(ocr, "find_note_region", lambda f: f[:100, :200])
+    assert "5" in ocr.run_ocr_sparse(frame).split()
+
+    monkeypatch.setattr(ocr, "find_note_region", lambda f: None)
+    assert "5" not in ocr.run_ocr_sparse(frame).split()

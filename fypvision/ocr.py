@@ -62,6 +62,19 @@ OCR_WORD_MIN_CONF   = 50
 NOTE_MIN_SATURATION = 50
 NOTE_SEARCH_WIDTH   = 640
 NOTE_MIN_AREA_FRAC  = 0.02
+# A pale band on a note (the RM5's white strip) splits it into two blobs at
+# arm's length; a 15 px close at search width rejoins them (9 px did not).
+NOTE_CLOSE_PX       = 15
+# Preferred over a bigger blob: a filled rectangle about twice as wide as tall.
+# Measured: notes fill 0.81-0.86 at aspect 2.0-2.2; a pillow 0.54 at 1.49.
+NOTE_MIN_FILL       = 0.7
+NOTE_ASPECT_RANGE   = (1.6, 2.6)
+# Large-numeral pass: glyph groups this tall relative to the note crop
+# (measured 0.13-0.14 for the RM5 "5" and RM20 "20"; a portrait is 0.41),
+# and the values it may report. A lone "1" is left out: on the RM20 a thin
+# printed stroke read as "1" at 93%.
+NOTE_NUMERAL_HEIGHT = (0.08, 0.25)
+NOTE_NUMERAL_VALUES = frozenset({"5", "10", "20", "50", "100"})
 # Spoken when OCR finds nothing. Shared so callers can tell "read something"
 # from "read nothing" without matching a literal.
 NO_TEXT_PHRASE     = "No readable text found."
@@ -114,9 +127,10 @@ def _is_speakable(word: str) -> bool:
     return True
 
 
-def _tesseract_words(processed, psm: int) -> list:
+def _tesseract_words(processed, psm: int, extra: str = "") -> list:
     """(word, confidence) for everything Tesseract found, in reading order.
 
+    `extra` is appended to the Tesseract config (e.g. a character whitelist).
     Returns an empty list if Tesseract times out or fails: a read that
     cannot finish is treated as "nothing here" rather than crashing the
     trigger.
@@ -124,7 +138,7 @@ def _tesseract_words(processed, psm: int) -> list:
     try:
         data = pytesseract.image_to_data(
             processed,
-            config=f"--psm {psm}",
+            config=f"--psm {psm} {extra}".strip(),
             output_type=pytesseract.Output.DICT,
             timeout=OCR_TIMEOUT_S,
         )
@@ -241,32 +255,43 @@ def run_ocr(frame_bgr) -> str:
     return text or NO_TEXT_PHRASE
 
 
+def _note_shaped(contour) -> bool:
+    """True for a well-filled rectangle with a banknote's proportions."""
+    _, (rw, rh), _ = cv2.minAreaRect(contour)
+    fill = cv2.contourArea(contour) / max(rw * rh, 1.0)
+    aspect = max(rw, rh) / max(min(rw, rh), 1.0)
+    return (fill >= NOTE_MIN_FILL
+            and NOTE_ASPECT_RANGE[0] <= aspect <= NOTE_ASPECT_RANGE[1])
+
+
 def find_note_region(frame_bgr):
     """Crop of the most banknote-like coloured blob in the frame, or None.
 
     Notes are printed in saturated colour, while the usual backdrop (white
-    walls, black clothing) is not, and skin hues are masked out. Picking the
-    largest such blob and cropping to it keeps Tesseract from inventing
-    "words" out of the shirt, wall and hand texture around the note.
+    walls, black clothing) is not. Picking the note-shaped (else the largest)
+    such blob and cropping to it keeps Tesseract from inventing "words" out of
+    the shirt and wall texture around the note. Skin is not masked: the red
+    RM10 (hue 11-20) and orange RM20 share skin's hues, and masking them hid
+    86% of the RM10.
     """
     scale = NOTE_SEARCH_WIDTH / frame_bgr.shape[1]
     small = cv2.resize(frame_bgr, None, fx=scale, fy=scale,
                        interpolation=cv2.INTER_AREA)
-    hue, sat, val = cv2.split(
+    _, sat, val = cv2.split(
         cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2HSV))
-    skin = (hue <= 22) & (sat < 170)
-    mask = (((sat > NOTE_MIN_SATURATION) & (val > 60)) & ~skin
-            ).astype(np.uint8) * 255
+    mask = ((sat > NOTE_MIN_SATURATION) & (val > 60)).astype(np.uint8) * 255
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE,
+                            np.ones((NOTE_CLOSE_PX, NOTE_CLOSE_PX), np.uint8))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL,
                                    cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
+    big = [c for c in contours
+           if cv2.contourArea(c) >= NOTE_MIN_AREA_FRAC * mask.size]
+    if not big:
         return None
-    biggest = max(contours, key=cv2.contourArea)
-    if cv2.contourArea(biggest) < NOTE_MIN_AREA_FRAC * mask.size:
-        return None
-    x, y, w, h = cv2.boundingRect(biggest)
+    # A colourful cushion or bag can outsize the note; prefer note-shaped blobs.
+    best = max([c for c in big if _note_shaped(c)] or big, key=cv2.contourArea)
+    x, y, w, h = cv2.boundingRect(best)
     pad = int(0.08 * max(w, h))
     x0, y0 = max(0, x - pad), max(0, y - pad)
     x1, y1 = min(mask.shape[1], x + w + pad), min(mask.shape[0], y + h + pad)
@@ -311,6 +336,61 @@ def _sparse_read(gray, angles) -> list:
     return tokens
 
 
+def _numeral_boxes(gray) -> list:
+    """Boxes (x, y, w, h) of large dark glyph groups in a note crop.
+
+    Connected components of the Otsu ink mask whose height is a numeral's
+    share of the crop; horizontal neighbours of similar height are merged so
+    "20" is one box rather than two."""
+    # Equalise first: the RM5's green "5" on green does not separate otherwise.
+    flat = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)).apply(gray)
+    _, ink = cv2.threshold(flat, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    n, _, stats, _ = cv2.connectedComponentsWithStats(ink)
+    lo, hi = (f * gray.shape[0] for f in NOTE_NUMERAL_HEIGHT)
+    boxes = sorted(tuple(int(v) for v in stats[i, :4]) for i in range(1, n)
+                   if lo <= stats[i, 3] <= hi and stats[i, 2] <= 1.2 * stats[i, 3])
+    groups = []
+    for x, y, w, h in boxes:
+        if groups:
+            gx, gy, gw, gh = groups[-1]
+            if (x - (gx + gw) < 0.6 * h and abs(h - gh) < 0.3 * gh
+                    and abs(y - gy) < 0.3 * gh):
+                nx, ny = min(gx, x), min(gy, y)
+                groups[-1] = (nx, ny, max(gx + gw, x + w) - nx,
+                              max(gy + gh, y + h) - ny)
+                continue
+        groups.append((x, y, w, h))
+    return groups
+
+
+def _numeral_values(reads) -> list:
+    """Denominations from (text, conf) numeral reads, or [] if none is sure
+    or two different values are: a wrong amount is worse than none."""
+    values = {t for t, c in reads
+              if t in NOTE_NUMERAL_VALUES and c >= OCR_DIGIT_MIN_CONF}
+    return sorted(values) if len(values) == 1 else []
+
+
+def _read_numerals(gray) -> list:
+    """Read each large glyph group of a note crop as one digits-only word.
+
+    Sparse mode returns the RM5's lone "5" at under 50% confidence; read on
+    its own as a single word it comes back at 95%."""
+    reads = []
+    for angle in (0, 180):
+        img = rotate_image(gray, angle)
+        for x, y, w, h in _numeral_boxes(img):
+            pad = int(0.35 * h)
+            roi = img[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad]
+            roi = cv2.resize(roi, None, fx=100 / h, fy=100 / h,
+                             interpolation=cv2.INTER_CUBIC)
+            reads += _tesseract_words(roi, psm=8,
+                                      extra="-c tessedit_char_whitelist=0125")
+    found = _numeral_values(reads)
+    print(f"[OCR] numeral pass: {reads} -> {found}")
+    return found
+
+
 def run_ocr_sparse(frame_bgr) -> str:
     """Read scattered text such as a banknote held in view, in any rotation.
 
@@ -333,8 +413,11 @@ def run_ocr_sparse(frame_bgr) -> str:
     tokens = _sparse_read(gray, (0, 180))
     if not any(t.isdigit() for t in tokens):
         tokens += _sparse_read(gray, (90, 270))
-    # No number means the crop likely missed the note (an orange RM20 is
-    # masked as skin), so read the whole frame too.
+    # A lone large numeral (the RM5's "5") is missed by sparse mode.
+    if not any(t.isdigit() for t in tokens) and region is not None:
+        tokens += _read_numerals(gray)
+    # No number means the crop may have missed the note, so read the whole
+    # frame too.
     if not any(t.isdigit() for t in tokens) and region is not None:
         tokens += _sparse_read(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY),
                                (0, 180))

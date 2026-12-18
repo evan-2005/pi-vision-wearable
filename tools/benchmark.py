@@ -7,7 +7,7 @@ Run on the Pi from ~/fyp with the service stopped (it needs the camera):
     venv/bin/python tools/benchmark.py read 5 --label page1     # double press
     venv/bin/python tools/benchmark.py note 3 --label RM20      # banknote
     venv/bin/python tools/benchmark.py face 10 --label group
-    venv/bin/python tools/benchmark.py soak                     # battery, until power dies
+    venv/bin/python tools/benchmark.py soak --target cup        # simulated wearer until power dies
 
 One CSV row per trial goes to ~/fyp/bench/<mode>.csv, flushed and fsynced so
 a soak run on a battery keeps every row up to the moment power is lost.
@@ -18,6 +18,7 @@ import argparse
 import csv
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -29,7 +30,10 @@ import main  # noqa: E402  (the wearable itself; nothing runs on import)
 from fypvision import currency, depth, distance, emotion, finder, ocr  # noqa: E402
 
 OUT_DIR = Path.home() / "fyp" / "bench"
-SOAK_INTERVAL_S = 20
+# Soak usage mix (a guess at everyday use, not measured from real wearers).
+SOAK_MIX = {"detect": 50, "read": 20, "find": 15, "note": 5, "face": 10}
+SOAK_GAP_S = (10.0, 60.0)
+SOAK_SEED = 2026
 TRIAL_GAP_S = 2.0
 
 _trial = {}
@@ -198,13 +202,16 @@ def main_cli() -> None:
             writer.writeheader()
         try:
             if args.mode == "soak":
+                # Simulated wearer: weighted random function, random idle gap.
+                # Seeded so the same sequence can be replayed.
+                rng = random.Random(SOAK_SEED)
+                modes, weights = zip(*SOAK_MIX.items())
                 n = 0
-                while True:  # ends when the battery does
+                while True:  # ends when the battery (or `timeout`) does
                     n += 1
-                    mode = "detect" if n % 2 else "read"
-                    start = time.monotonic()
+                    mode = rng.choices(modes, weights)[0]
                     run_trial(writer, fh, mode, "soak", n, handlers[mode])
-                    time.sleep(max(0.0, SOAK_INTERVAL_S - (time.monotonic() - start)))
+                    time.sleep(rng.uniform(*SOAK_GAP_S))
             for n in range(1, args.n + 1):
                 run_trial(writer, fh, args.mode, args.label, n, handlers[args.mode])
                 time.sleep(TRIAL_GAP_S)
