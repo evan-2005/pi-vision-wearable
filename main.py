@@ -536,7 +536,8 @@ def handle_currency(picam2):
         picam2.autofocus_cycle()
     except Exception as e:
         print(f"[CURRENCY] autofocus_cycle skipped: {e}")
-    frame = capture_frame(picam2)
+    # Full-res: at 2304 a hand-held note's "20" was ~40 px and read only sometimes.
+    frame = capture_frame(picam2, full_res=True)
     text = ocr.run_ocr_sparse(frame)
     phrase = currency.identify("" if text == ocr.NO_TEXT_PHRASE else text)
     save_report(frame, [], phrase, "currency")
