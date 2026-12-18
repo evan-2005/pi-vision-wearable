@@ -56,8 +56,37 @@ def render():
     return img.crop((0, 0, width, bottom + 24 + 30 + MARGIN))
 
 
+V_IMG_W, V_IMG_H, V_TEXT_W = 560, 315, 600
+
+
+def render_vertical():
+    """Same panels stacked in one column: photo on the left, caption on the right."""
+    items = panels()
+    width = 2 * MARGIN + V_IMG_W + GAP + V_TEXT_W
+    img = Image.new("RGB", (width, 3000), "white")
+    d = ImageDraw.Draw(img)
+    y = MARGIN
+    for i, (title, given, shot, said) in enumerate(items):
+        d.rectangle((MARGIN, y, MARGIN + V_IMG_W, y + V_IMG_H), fill=PANEL_BG, outline="#D0D0D0", width=2)
+        shot = shot.copy()
+        shot.thumbnail((V_IMG_W - 4, V_IMG_H - 4), Image.LANCZOS)
+        img.paste(shot, (MARGIN + (V_IMG_W - shot.width) // 2, y + (V_IMG_H - shot.height) // 2))
+
+        tx = MARGIN + V_IMG_W + GAP
+        d.text((tx, y), f"({chr(97 + i)}) {title}", font=TITLE, fill=B.INK)
+        d.text((tx, y + 50), f"Input: {given}", font=BODY, fill=GREY)
+        for line_no, line in enumerate(B.wrap(d, f"Output: “{said}”", BODY, V_TEXT_W)):
+            d.text((tx, y + 88 + line_no * 34), line, font=BODY, fill=GREY)
+        y += V_IMG_H + GAP
+    lines = B.wrap(d, CREDIT, B.font("segoeuii.ttf", 24), width - 2 * MARGIN)
+    for line_no, line in enumerate(lines):
+        d.text((MARGIN, y + line_no * 30), line, font=B.font("segoeuii.ttf", 24), fill=GREY)
+    return img.crop((0, 0, width, y + len(lines) * 30 + MARGIN))
+
+
 if __name__ == "__main__":
     B.OUT.mkdir(parents=True, exist_ok=True)
-    path = B.OUT / "figure_functions.png"
-    render().save(path, optimize=True)
-    print(path.relative_to(B.ROOT))
+    for name, build in (("figure_functions.png", render), ("figure_functions_vertical.png", render_vertical)):
+        path = B.OUT / name
+        build().save(path, optimize=True)
+        print(path.relative_to(B.ROOT))
