@@ -25,6 +25,9 @@ CURRENCIES = {
         "denominations": [1, 5, 10, 20, 50, 100],
         "keywords": ["ringgit", "malaysia", "bank negara", "negara"],
         "symbols": ["rm"],
+        # Print colour (ocr.note_colour) -> value. Only notes measured on the
+        # device are listed; RM1 (blue) and RM50 (blue-green) were not tested.
+        "colours": {"green": 5, "red": 10, "orange": 20},
     },
     "SGD": {
         "name": "dollars",
@@ -83,12 +86,22 @@ def _denomination_candidates(text: str, config) -> set:
     return values
 
 
-def identify(ocr_text: str, currency: str = None) -> str:
-    """Describe the note in `ocr_text`, or say it could not be read."""
+def identify(ocr_text: str, currency: str = None, colour: str = None) -> str:
+    """Describe the note in `ocr_text`, or say it could not be read.
+
+    `colour` (from ocr.note_colour) is a weaker second clue: it fills in a
+    hedged guess when no value was read, and flags a read value whose colour
+    disagrees. A colour alone is never stated as a fact.
+    """
     config = CURRENCIES.get((currency or ACTIVE).upper())
     if config is None:
         return "Currency recognition is not configured."
+    by_colour = config.get("colours", {}).get(colour)
+    name = config["name"]
     if not ocr_text:
+        if by_colour:
+            return (f"I cannot read the note, but going by its colour it may "
+                    f"be a {by_colour} {name} note.")
         return "I cannot read the note."
 
     lowered = ocr_text.lower()
@@ -100,12 +113,21 @@ def identify(ocr_text: str, currency: str = None) -> str:
 
     if not candidates:
         if has_issuer or has_symbol:
-            return (f"That looks like a {config['name']} note, "
+            if by_colour:
+                return (f"That looks like a {name} note. I cannot read the "
+                        f"value, but its colour suggests {by_colour} {name}.")
+            return (f"That looks like a {name} note, "
                     f"but I cannot read the value.")
+        if by_colour:
+            return (f"I cannot read the note, but going by its colour it may "
+                    f"be a {by_colour} {name} note.")
         return "I cannot tell if that is a banknote."
 
     value = candidates[0]
-    phrase = f"{value} {config['name']}"
+    phrase = f"{value} {name}"
+    if by_colour and by_colour != value:
+        return (f"I read {value}, but the colour looks like a {by_colour} "
+                f"{name} note, so I am not sure which it is.")
     if has_issuer or has_symbol:
         return f"This looks like a {phrase} note."
     # A bare number with no issuer text is weak evidence - hedge harder.

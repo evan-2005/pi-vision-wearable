@@ -75,6 +75,13 @@ NOTE_ASPECT_RANGE   = (1.6, 2.6)
 # printed stroke read as "1" at 93%.
 NOTE_NUMERAL_HEIGHT = (0.08, 0.25)
 NOTE_NUMERAL_VALUES = frozenset({"5", "10", "20", "50", "100"})
+# Colour fallback (note_colour): inset from the note's edge, minimum sample,
+# share one colour must hold, and the red/orange split for warm notes.
+NOTE_COLOUR_INSET      = 0.2
+NOTE_COLOUR_MIN_PIXELS = 500
+NOTE_COLOUR_DOMINANCE  = 0.6
+NOTE_RED_HUE_MAX       = 12
+NOTE_RED_SHARE         = (0.1, 0.2)
 # Spoken when OCR finds nothing. Shared so callers can tell "read something"
 # from "read nothing" without matching a literal.
 NO_TEXT_PHRASE     = "No readable text found."
@@ -274,19 +281,7 @@ def find_note_region(frame_bgr):
     RM10 (hue 11-20) and orange RM20 share skin's hues, and masking them hid
     86% of the RM10.
     """
-    scale = NOTE_SEARCH_WIDTH / frame_bgr.shape[1]
-    small = cv2.resize(frame_bgr, None, fx=scale, fy=scale,
-                       interpolation=cv2.INTER_AREA)
-    _, sat, val = cv2.split(
-        cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2HSV))
-    mask = ((sat > NOTE_MIN_SATURATION) & (val > 60)).astype(np.uint8) * 255
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE,
-                            np.ones((NOTE_CLOSE_PX, NOTE_CLOSE_PX), np.uint8))
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL,
-                                   cv2.CHAIN_APPROX_SIMPLE)
-    big = [c for c in contours
-           if cv2.contourArea(c) >= NOTE_MIN_AREA_FRAC * mask.size]
+    hsv, big, scale = _coloured_blobs(frame_bgr)
     if not big:
         return None
     # A colourful cushion or bag can outsize the note; prefer note-shaped blobs.
@@ -294,9 +289,74 @@ def find_note_region(frame_bgr):
     x, y, w, h = cv2.boundingRect(best)
     pad = int(0.08 * max(w, h))
     x0, y0 = max(0, x - pad), max(0, y - pad)
-    x1, y1 = min(mask.shape[1], x + w + pad), min(mask.shape[0], y + h + pad)
+    x1, y1 = min(hsv.shape[1], x + w + pad), min(hsv.shape[0], y + h + pad)
     inv = 1.0 / scale
     return frame_bgr[int(y0 * inv):int(y1 * inv), int(x0 * inv):int(x1 * inv)]
+
+
+def _coloured_blobs(frame_bgr):
+    """(small HSV image, large saturated blobs in it, scale) for the note search."""
+    scale = NOTE_SEARCH_WIDTH / frame_bgr.shape[1]
+    small = cv2.resize(frame_bgr, None, fx=scale, fy=scale,
+                       interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    mask = _saturated(hsv).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE,
+                            np.ones((NOTE_CLOSE_PX, NOTE_CLOSE_PX), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL,
+                                   cv2.CHAIN_APPROX_SIMPLE)
+    big = [c for c in contours
+           if cv2.contourArea(c) >= NOTE_MIN_AREA_FRAC * mask.size]
+    return hsv, big, scale
+
+
+def _saturated(hsv):
+    return (hsv[..., 1] > NOTE_MIN_SATURATION) & (hsv[..., 2] > 60)
+
+
+def note_colour(frame_bgr):
+    """Main print colour of a clearly note-shaped region, or None if unsure.
+
+    Returns "green", "red", "orange", "blue" or "purple". Only the inner part
+    of the note is sampled, so fingers holding its edges do not count.
+    Measured on the saved frames (OpenCV hue 0-179): RM5 green, median hue
+    53-58; RM10 red, 35% of its warm pixels at hue <= 12; RM20 orange, 0-4%.
+    """
+    hsv, big, _ = _coloured_blobs(frame_bgr)
+    shaped = [c for c in big if _note_shaped(c)]
+    if not shaped:
+        return None
+    best = max(shaped, key=cv2.contourArea)
+    inner = np.zeros(hsv.shape[:2], np.uint8)
+    cv2.drawContours(inner, [best], -1, 255, -1)
+    _, (rw, rh), _ = cv2.minAreaRect(best)
+    k = max(3, int(NOTE_COLOUR_INSET * min(rw, rh)))
+    inner = cv2.erode(inner, np.ones((k, k), np.uint8)) > 0
+    hue = hsv[..., 0][inner & _saturated(hsv)].astype(int)
+    if hue.size < NOTE_COLOUR_MIN_PIXELS:
+        return None
+    return _classify_hues(hue)
+
+
+def _classify_hues(hue):
+    """Colour name for a set of OpenCV hues, or None when no colour dominates."""
+    warm = (hue <= 30) | (hue >= 170)
+    groups = {"warm": warm, "green": (hue >= 35) & (hue <= 85),
+              "blue": (hue >= 86) & (hue <= 130),
+              "purple": (hue >= 131) & (hue <= 169)}
+    name, members = max(groups.items(), key=lambda g: g[1].mean())
+    if members.mean() < NOTE_COLOUR_DOMINANCE:
+        return None
+    if name != "warm":
+        return name
+    w = hue[warm]
+    red_share = ((w <= NOTE_RED_HUE_MAX) | (w >= 170)).mean()
+    if red_share >= NOTE_RED_SHARE[1]:
+        return "red"
+    if red_share <= NOTE_RED_SHARE[0]:
+        return "orange"
+    return None  # between red and orange: do not guess
 
 
 _SPARSE_TOKEN_RE = re.compile(r"[A-Za-z0-9]+")

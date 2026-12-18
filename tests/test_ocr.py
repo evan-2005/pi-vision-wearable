@@ -168,3 +168,33 @@ def test_numeral_pass_runs_only_when_a_note_was_found_without_a_number(monkeypat
 
     monkeypatch.setattr(ocr, "find_note_region", lambda f: None)
     assert "5" not in ocr.run_ocr_sparse(frame).split()
+
+
+@pytest.mark.parametrize("hues, expected", [
+    ([55] * 90 + [15] * 10, "green"),
+    ([5] * 40 + [20] * 60, "red"),         # 40% red among warm pixels
+    ([24] * 97 + [8] * 3, "orange"),
+    ([5] * 15 + [22] * 85, None),          # between red and orange
+    ([55] * 50 + [110] * 50, None),        # no colour dominates
+    ([175] * 30 + [20] * 70, "red"),       # red wraps round past 170
+    ([140] * 100, "purple"),
+])
+def test_classify_hues(hues, expected):
+    assert ocr._classify_hues(np.array(hues)) == expected
+
+
+def _scene(shape_fn):
+    frame = np.full((720, 1280, 3), 255, np.uint8)
+    shape_fn(frame)
+    return frame
+
+
+def test_note_colour_reads_a_note_shaped_region():
+    green = _scene(lambda f: cv2.rectangle(f, (400, 250), (800, 450), (60, 180, 40), -1))
+    assert ocr.note_colour(green) == "green"
+
+
+def test_note_colour_ignores_blobs_not_shaped_like_a_note():
+    disc = _scene(lambda f: cv2.circle(f, (640, 360), 200, (60, 180, 40), -1))
+    assert ocr.note_colour(disc) is None
+    assert ocr.note_colour(np.full((720, 1280, 3), 255, np.uint8)) is None
