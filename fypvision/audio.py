@@ -13,6 +13,21 @@ _ONBOARD = ("default", "none", "")
 ONBOARD_DEVICE = ""
 
 
+def _device_macs(which: str) -> list[str]:
+    """MACs from `bluetoothctl devices <which>` ("Connected", "Paired")."""
+    try:
+        result = subprocess.run(
+            ["bluetoothctl", "devices", which],
+            capture_output=True, timeout=10, text=True,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"[AUDIO] bluetoothctl failed: {e}")
+        return []
+    # Lines look like: "Device 98:80:BB:80:4E:CA SOUNDPEATS RunFree Lite2"
+    return [parts[1] for parts in map(str.split, result.stdout.splitlines())
+            if len(parts) >= 2 and parts[0] == "Device"]
+
+
 def detect_headset_mac() -> Optional[str]:
     """MAC of a currently-connected Bluetooth device, or None.
 
@@ -20,19 +35,29 @@ def detect_headset_mac() -> Optional[str]:
     means it. This is what lets the wearer swap between paired headsets
     without touching any configuration.
     """
-    try:
-        result = subprocess.run(
-            ["bluetoothctl", "devices", "Connected"],
-            capture_output=True, timeout=10, text=True,
-        )
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"[AUDIO] bluetoothctl failed: {e}")
-        return None
-    # Lines look like: "Device 98:80:BB:80:4E:CA SOUNDPEATS RunFree Lite2"
-    for line in result.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 2 and parts[0] == "Device":
-            return parts[1]
+    macs = _device_macs("Connected")
+    return macs[0] if macs else None
+
+
+def reconnect_paired() -> Optional[str]:
+    """Ask each paired headset to connect. MAC of the first that does, or None.
+
+    A headset reconnects by itself only for a short while after it is
+    switched on; one switched on before the Pi finished booting gave up and
+    stayed silent (2026-12-18). So the Pi calls the headset instead.
+    """
+    for mac in _device_macs("Paired"):
+        try:
+            result = subprocess.run(
+                ["bluetoothctl", "connect", mac],
+                capture_output=True, timeout=20, text=True,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"[AUDIO] reconnect to {mac} failed: {e}")
+            continue
+        if "Connection successful" in result.stdout:
+            print(f"[AUDIO] reconnected headset {mac}")
+            return mac
     return None
 
 

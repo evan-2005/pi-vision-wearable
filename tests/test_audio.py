@@ -70,3 +70,62 @@ def test_detect_survives_a_missing_bluetoothctl(monkeypatch):
     monkeypatch.setattr(subprocess, "run", missing)
 
     assert audio.detect_headset_mac() is None
+
+
+def _fake_bluetoothctl(monkeypatch, paired, connect_reply):
+    """bluetoothctl that lists `paired` and answers connect with `connect_reply`."""
+    calls = []
+
+    def run(cmd, *args, **kwargs):
+        calls.append(cmd[1:])
+        if cmd[1:] == ["devices", "Paired"]:
+            out = "".join(f"Device {mac} Headset\n" for mac in paired)
+        else:
+            out = connect_reply
+        return subprocess.CompletedProcess(cmd, 0, stdout=out)
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+def test_reconnect_calls_the_paired_headset(monkeypatch):
+    calls = _fake_bluetoothctl(monkeypatch, [MAC], "Connection successful\n")
+
+    assert audio.reconnect_paired() == MAC
+    assert ["connect", MAC] in calls
+
+
+def test_reconnect_reports_none_when_the_headset_is_off(monkeypatch):
+    _fake_bluetoothctl(monkeypatch, [MAC],
+                       "Failed to connect: org.bluez.Error.Failed\n")
+
+    assert audio.reconnect_paired() is None
+
+
+def test_reconnect_tries_the_next_paired_headset(monkeypatch):
+    other = "AA:BB:CC:DD:EE:FF"
+    replies = iter(["Failed to connect\n", "Connection successful\n"])
+
+    def run(cmd, *args, **kwargs):
+        if cmd[1:] == ["devices", "Paired"]:
+            out = f"Device {other} Old\nDevice {MAC} New\n"
+        else:
+            out = next(replies)
+        return subprocess.CompletedProcess(cmd, 0, stdout=out)
+    monkeypatch.setattr(subprocess, "run", run)
+
+    assert audio.reconnect_paired() == MAC
+
+
+def test_reconnect_with_nothing_paired_calls_nobody(monkeypatch):
+    calls = _fake_bluetoothctl(monkeypatch, [], "Connection successful\n")
+
+    assert audio.reconnect_paired() is None
+    assert calls == [["devices", "Paired"]]
+
+
+def test_reconnect_survives_a_missing_bluetoothctl(monkeypatch):
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("bluetoothctl")
+    monkeypatch.setattr(subprocess, "run", missing)
+
+    assert audio.reconnect_paired() is None

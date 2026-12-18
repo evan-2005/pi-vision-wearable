@@ -142,6 +142,9 @@ HEADSET_MAC = os.environ.get("FYP_HEADSET_MAC", "")
 HEADSET_POLL_S   = 2.0   # how often to check whether the headset is there
 # A2DP is not playable the instant the headset reports "connected".
 HEADSET_SETTLE_S = 3.0
+# How often to call a paired headset that is not connected. Each call pages
+# over Bluetooth, which shares the 2.4 GHz radio with Wi-Fi, so not nonstop.
+HEADSET_RECONNECT_S = 15.0
 
 # Target playback format. 44.1 kHz stereo is the universally safe A2DP/SBC
 # configuration; see to_a2dp_format() for why mono is not an option.
@@ -640,9 +643,14 @@ def announce_headset():
     and can be heard, and that a headset which dropped out is back.
     """
     was_available = False
+    last_call = 0.0
     while True:
         available = audio.output_device(_AUDIO_OVERRIDE,
                                         HEADSET_MAC) is not None
+        if (not available and _AUDIO_OVERRIDE is None
+                and time.monotonic() - last_call >= HEADSET_RECONNECT_S):
+            last_call = time.monotonic()
+            available = audio.reconnect_paired() is not None
         if available and not was_available:
             if _AUDIO_OVERRIDE is None:
                 time.sleep(HEADSET_SETTLE_S)
