@@ -1,0 +1,65 @@
+#!/bin/sh
+# Runs at boot before NetworkManager. An unclean power-off has twice left the
+# network config empty (2026-11-23, 2026-12-18) and the Pi booted with no
+# Wi-Fi. Config lives in two places: netplan yaml and NetworkManager keyfiles.
+# If either is broken, restore the last copy that worked; if both are fine,
+# save them as that copy.
+set -u
+ROOT=${NETPLAN_GUARD_ROOT:-}          # tests point this at a sandbox
+NP="$ROOT/etc/netplan"
+NM="$ROOT/etc/NetworkManager/system-connections"
+STORE="$ROOT/var/lib/netplan-guard"
+GOOD="$STORE/good"
+log() { echo "netplan-guard: $*"; }
+
+valid() {   # $1: netplan dir, $2: keyfile dir
+    for f in "$1"/*.yaml "$2"/*.nmconnection; do
+        [ -e "$f" ] || continue                      # unmatched glob
+        [ -s "$f" ] || return 1                      # emptied by a power cut
+    done
+    for f in "$2"/*.nmconnection; do
+        [ -e "$f" ] || continue
+        grep -qs '^\[connection\]' "$f" || return 1
+    done
+    # headless device: no Wi-Fi profile means unreachable
+    grep -qs "wifis:" "$1"/*.yaml || grep -qs "^type=wifi" "$2"/*.nmconnection || return 1
+    if ls "$1"/*.yaml >/dev/null 2>&1; then
+        t=$(mktemp -d)
+        mkdir -p "$t/etc/netplan" && cp -p "$1"/*.yaml "$t/etc/netplan/"
+        netplan generate --root-dir "$t" >/dev/null 2>&1
+        rc=$?
+        rm -rf "$t"
+        [ $rc = 0 ] || return 1
+    fi
+    return 0
+}
+
+copy_set() {   # $1 netplan src, $2 keyfile src, $3 netplan dst, $4 keyfile dst
+    mkdir -p "$3" "$4"
+    for f in "$1"/*.yaml; do [ -e "$f" ] && { cp -p "$f" "$3/" || return 1; }; done
+    for f in "$2"/*.nmconnection; do [ -e "$f" ] && { cp -p "$f" "$4/" || return 1; }; done
+    return 0
+}
+
+if valid "$NP" "$NM"; then
+    rm -rf "$GOOD.new"
+    copy_set "$NP" "$NM" "$GOOD.new/netplan" "$GOOD.new/nm" && sync || exit 1
+    [ -d "$GOOD" ] && rm -rf "$GOOD.old" && mv "$GOOD" "$GOOD.old"
+    mv "$GOOD.new" "$GOOD" && sync && rm -rf "$GOOD.old"
+    log "config ok, saved as last good copy"
+    exit 0
+fi
+
+log "config broken (empty, unreadable or no Wi-Fi profile)"
+[ -d "$GOOD" ] || GOOD="$GOOD.old"           # power cut between the two renames
+if ! [ -d "$GOOD" ] || ! valid "$GOOD/netplan" "$GOOD/nm"; then
+    log "no good copy to restore; leaving config as is"
+    exit 1
+fi
+BROKEN="$STORE/broken-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$BROKEN/netplan" "$BROKEN/nm"
+for f in "$NP"/*.yaml; do [ -e "$f" ] && mv "$f" "$BROKEN/netplan/"; done
+for f in "$NM"/*.nmconnection; do [ -e "$f" ] && mv "$f" "$BROKEN/nm/"; done
+copy_set "$GOOD/netplan" "$GOOD/nm" "$NP" "$NM" && sync
+if [ -n "$ROOT" ]; then netplan generate --root-dir "$ROOT"; else netplan generate; fi
+log "restored last good copy; broken files kept in $BROKEN"

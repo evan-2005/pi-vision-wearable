@@ -21,6 +21,9 @@
 #   7. Piper voice + feature models (face, emotion, offline speech-to-text)
 #   8. Copies main.py and fypvision/ into ~/fyp
 #   9. Installs a systemd service (disabled by default; see end of output)
+#  10. Boot reliability: SD command queueing off, network-config guard,
+#      Wi-Fi power save off, no online telemetry, optional phone hotspot
+#      (set FYP_HOTSPOT_SSID to add one; the password is asked for, never stored here)
 #
 # What this does NOT do (one-time manual steps):
 #   - Bluetooth pairing: pair/trust/connect your headset via bluetoothctl.
@@ -37,7 +40,7 @@ log()  { echo -e "\n\033[1;32m==> $*\033[0m"; }
 warn() { echo -e "\033[1;33m[warn]\033[0m $*"; }
 
 # -----------------------------------------------------------------------------
-log "1/9 Installing apt packages"
+log "1/10 Installing apt packages"
 # -----------------------------------------------------------------------------
 sudo apt-get update
 sudo apt-get install -y \
@@ -49,7 +52,7 @@ sudo apt-get install -y \
     alsa-utils
 
 # -----------------------------------------------------------------------------
-log "2/9 Configuring Bluetooth audio (PipeWire off, HFP on)"
+log "2/10 Configuring Bluetooth audio (PipeWire off, HFP on)"
 # -----------------------------------------------------------------------------
 # Raspberry Pi OS ships PipeWire + WirePlumber, which claim any paired headset
 # and park it in HFP/mSBC over a SCO link as the default sink AND source. With
@@ -94,7 +97,7 @@ sudo systemctl restart bluealsa || warn "bluealsa restart failed; reboot to appl
 echo "    BlueALSA restarted with HFP enabled (headset mic available)"
 
 # -----------------------------------------------------------------------------
-log "3/9 Stabilising eth0 addressing"
+log "3/10 Stabilising eth0 addressing"
 # -----------------------------------------------------------------------------
 # eth0 is usually a direct Pi-to-laptop debug cable with no DHCP server on it.
 # NetworkManager's default (dhcp4: true) then fails and retries forever:
@@ -106,35 +109,29 @@ log "3/9 Stabilising eth0 addressing"
 # crashing and recovering every ~45 seconds. It is not a crash; uptime never
 # resets.
 #
-# Setting ipv6.method=link-local is the part that fixes it: it succeeds
-# immediately, so activation completes and the cycle never starts. IPv4 still
-# tries DHCP and falls back to a 169.254.x.x address when no server answers.
-# (ipv4.link-local=fallback on its own is NOT enough - the interface still
-# tore down after ~90s in testing.)
+# A dedicated 'eth0-cable' profile with IPv4 off and IPv6 link-local only
+# activates instantly, so the cycle never starts. eui64 keeps the address fixed
+# (derived from the MAC), so the laptop can always reach the Pi at
+# fe80::8aa2:9eff:fe10:8758%<laptop interface>. Patching whatever profile
+# existed was not enough: when that profile was lost, NetworkManager made a
+# default 'Wired connection 1' and the 45 s loop came back (2026-12-18).
 #
-# Trade-off: plugged into a real router, eth0 gets IPv4 via DHCP but no IPv6
-# SLAAC. To restore it:  sudo nmcli connection modify <conn> ipv6.method auto
-#
-# A Pi has a single ethernet port, so the first 802-3-ethernet profile is it.
-ETH_CONN="$(nmcli -t -f NAME,TYPE connection show 2>/dev/null \
-            | awk -F: '$2 == "802-3-ethernet" { print $1; exit }' || true)"
-if [ -n "${ETH_CONN:-}" ]; then
-    if sudo nmcli connection modify "$ETH_CONN" \
-            ipv6.method link-local \
-            ipv4.method auto \
-            ipv4.link-local fallback \
-            ipv4.dhcp-timeout 15 2>/dev/null; then
-        echo "    '$ETH_CONN' now activates without waiting on DHCP"
-        sudo nmcli connection up "$ETH_CONN" > /dev/null 2>&1 || true
-    else
-        warn "could not modify eth0 connection '$ETH_CONN'; leaving as-is"
-    fi
+# Trade-off: plugged into a real router, eth0 gets no IPv4. To use one:
+#     sudo nmcli connection modify eth0-cable ipv4.method auto
+if ! nmcli -t -f NAME connection show 2>/dev/null | grep -qx eth0-cable; then
+    sudo nmcli connection add type ethernet ifname eth0 con-name eth0-cable \
+        ipv4.method disabled ipv6.method link-local ipv6.addr-gen-mode eui64 \
+        connection.autoconnect-priority 10 > /dev/null \
+        || warn "could not create eth0-cable profile"
+    sudo nmcli connection delete "Wired connection 1" > /dev/null 2>&1 || true
+    sudo nmcli connection up eth0-cable > /dev/null 2>&1 || true
+    echo "    eth0-cable profile created (fixed link-local address, no DHCP loop)"
 else
-    echo "    no NetworkManager ethernet profile found; nothing to do"
+    warn "eth0-cable profile already exists, skipping"
 fi
 
 # -----------------------------------------------------------------------------
-log "4/9 Creating project directory and virtual environment"
+log "4/10 Creating project directory and virtual environment"
 # -----------------------------------------------------------------------------
 mkdir -p "$FYP_DIR/voices"
 
@@ -149,7 +146,7 @@ fi
 source "$VENV/bin/activate"
 
 # -----------------------------------------------------------------------------
-log "5/9 Installing Python packages"
+log "5/10 Installing Python packages"
 # -----------------------------------------------------------------------------
 pip install --upgrade pip
 pip install \
@@ -161,7 +158,7 @@ pip install \
     vosk
 
 # -----------------------------------------------------------------------------
-log "6/9 YOLOv8n -> NCNN export"
+log "6/10 YOLOv8n -> NCNN export"
 # -----------------------------------------------------------------------------
 cd "$FYP_DIR"
 if [ ! -d "$FYP_DIR/yolov8n_ncnn_model" ]; then
@@ -173,7 +170,7 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-log "7/9 Downloading voice and feature models"
+log "7/10 Downloading voice and feature models"
 # -----------------------------------------------------------------------------
 if [ ! -f "$FYP_DIR/voices/en_US-lessac-medium.onnx" ]; then
     cd "$FYP_DIR/voices"
@@ -224,7 +221,7 @@ fi
 cd "$FYP_DIR"
 
 # -----------------------------------------------------------------------------
-log "8/9 Installing main.py"
+log "8/10 Installing main.py"
 # -----------------------------------------------------------------------------
 if [ -f "$REPO_DIR/main.py" ]; then
     cp "$REPO_DIR/main.py" "$FYP_DIR/main.py"
@@ -242,7 +239,7 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-log "9/9 Installing systemd service (left disabled)"
+log "9/10 Installing systemd service (left disabled)"
 # -----------------------------------------------------------------------------
 sudo tee /etc/systemd/system/fyp.service > /dev/null <<EOF
 [Unit]
@@ -282,6 +279,76 @@ fi
 rm -f "$SUDOERS_TMP"
 
 # -----------------------------------------------------------------------------
+log "10/10 Boot reliability (SD card, network config, offline use)"
+# -----------------------------------------------------------------------------
+# Some SD cards hang with command queueing: the kernel logged
+# "mmc0: cqhci: timeout" and every disk read stalled ~60 s, so the app started
+# 76 s after power-on instead of ~20 s and SSH logins were reset. Takes effect
+# after the next reboot.
+BOOTCFG=/boot/firmware/config.txt
+if ! grep -q '^dtparam=sd_cqe=off' "$BOOTCFG"; then
+    sudo cp -p "$BOOTCFG" "$BOOTCFG.bak-before-sd_cqe"
+    printf '\n[all]\n# SD card froze ~60 s at boot (cqhci timeout) with command queueing on\ndtparam=sd_cqe=off\n' \
+        | sudo tee -a "$BOOTCFG" > /dev/null
+    echo "    SD command queueing off (reboot to apply)"
+else
+    warn "sd_cqe=off already set, skipping"
+fi
+
+# Pulling the power has twice left the network config empty and the Pi booted
+# with no Wi-Fi. netplan-guard runs before NetworkManager and restores the
+# last config that worked. It is only enabled once its self-test passes on a
+# sandbox copy of this Pi's config.
+if sudo sh "$REPO_DIR/tools/netplan_guard_selftest.sh" "$REPO_DIR/system/netplan-guard"; then
+    sudo install -m 755 "$REPO_DIR/system/netplan-guard" /usr/local/sbin/netplan-guard
+    sudo install -m 644 "$REPO_DIR/system/netplan-guard.service" /etc/systemd/system/netplan-guard.service
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now netplan-guard.service > /dev/null 2>&1
+    echo "    netplan-guard enabled"
+else
+    warn "netplan-guard self-test failed; NOT enabled (add a Wi-Fi profile first?)"
+fi
+
+# Optional phone hotspot, preferred over other Wi-Fi. iPhones name it with a
+# curly apostrophe (Evan’s iPhone), so copy the name exactly. Turn on
+# "Maximize Compatibility" on the iPhone: the Pi cannot see WPA3-only 5 GHz.
+if [ -n "${FYP_HOTSPOT_SSID:-}" ]; then
+    read -r -s -p "    Password for '$FYP_HOTSPOT_SSID': " HOTSPOT_PSK; echo
+    sudo nmcli connection delete hotspot > /dev/null 2>&1 || true
+    sudo nmcli connection add type wifi ifname wlan0 con-name hotspot \
+        ssid "$FYP_HOTSPOT_SSID" wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$HOTSPOT_PSK" \
+        connection.autoconnect yes connection.autoconnect-priority 20 > /dev/null \
+        && echo "    hotspot '$FYP_HOTSPOT_SSID' added (preferred)" \
+        || warn "could not add hotspot '$FYP_HOTSPOT_SSID'"
+    unset HOTSPOT_PSK
+fi
+
+# Wi-Fi power save made the Pi miss incoming SSH while still associated.
+nmcli -t -f NAME,TYPE connection show | awk -F: '$2 == "802-11-wireless" { print $1 }' \
+    | while IFS= read -r conn; do
+        if sudo nmcli connection modify "$conn" 802-11-wireless.powersave 2; then
+            echo "    Wi-Fi power save off: $conn"
+        else
+            warn "could not turn off power save for $conn"
+        fi
+    done
+
+# Runs offline: stop Ultralytics sending usage statistics.
+"$VENV/bin/python" -c "from ultralytics.utils import SETTINGS; SETTINGS.update({'sync': False})" \
+    && echo "    Ultralytics telemetry off"
+
+# Raspberry Pi Connect needs the internet; on this Pi it crash-looped
+# ("could not read device identity") at ~11,500 log lines a minute, pushing
+# every other log out. Re-enable with: rpi-connect on
+if command -v rpi-connect > /dev/null; then
+    rpi-connect off > /dev/null 2>&1 || true
+    systemctl --user disable --now rpi-connect.service rpi-connect-wayvnc.service \
+        rpi-connect-signin.path > /dev/null 2>&1 || true
+    echo "    Raspberry Pi Connect disabled"
+fi
+sync
+
+# -----------------------------------------------------------------------------
 echo
 log "Install complete."
 cat <<'DONE'
@@ -307,5 +374,16 @@ Manual steps remaining (one-time):
          journalctl -u fyp.service -f      # live logs
      The Pi then starts the wearable on every power-on and says "Ready"
      when the headset connects. Hold the button 5 seconds to power off.
+
+  4. Last of all, lock the SD card so pulling the power can never damage it
+     (overlay filesystem: every write goes to RAM, the card is never written):
+         sudo raspi-config nonint do_overlayfs 0 && sudo reboot
+     While locked, NOTHING you change survives a reboot - code updates, new
+     Wi-Fi networks, Bluetooth pairing, config.txt. To change anything:
+         sudo raspi-config nonint do_overlayfs 1 && sudo reboot   # unlock
+         sudo mount -o remount,rw /boot/firmware                  # if editing config.txt
+         ... make the change ...
+         sudo raspi-config nonint do_overlayfs 0 && sudo reboot   # lock again
+     Check the state with:  findmnt /    (shows "overlayroot" when locked)
 
 DONE
