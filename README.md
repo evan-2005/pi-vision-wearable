@@ -1,7 +1,9 @@
 # Pi Vision Wearable
 
 An offline, wearable assistive-vision aid for people who are blind or have low
-vision, built on a Raspberry Pi 5. One button does three jobs:
+vision, built on a Raspberry Pi 5. Six functions (describe the scene, find an
+object, read text, read a banknote, read a facial expression, turn off safely)
+sit behind one button and offline voice commands:
 
 - **Press** — describes what's in front of you, with the nearest object's
   direction and distance ("2 people and 1 chair ahead. Nearest person to your
@@ -16,6 +18,8 @@ vision, built on a Raspberry Pi 5. One button does three jobs:
   Give it about ten seconds before unplugging.
 
 Power it on, switch the headset on, and it says "Ready" when it can be heard.
+It boots in about 15 s with no network, and if the headset was switched on
+too early it keeps asking it to connect every 15 s until it does.
 
 Everything runs on the device. There's no internet dependency, no cloud service,
 and no image ever leaves the Pi. That was a hard requirement for me: the thing a
@@ -60,6 +64,38 @@ behind it, so it fell back to reading the whole frame. It reports the value only
 
 ---
 
+## Measured results
+
+Measured on the finished device (Pi 5 8 GB, chest pod v0.6.1, D435i on USB 2)
+on 17-18 December 2026 with `tools/benchmark.py`, which calls the same
+handlers as the button and logs one CSV row per trial.
+
+| Function | Works? | Measurement |
+|----------|--------|-------------|
+| Describe the scene | Yes | Answer median 1.22 s without depth, 2.46 s with the D435i (n = 20 each); YOLOv8n 142.9 ms mean (n = 100) |
+| Find an object | Yes | "bottle" found 10/10, answer median 3.95 s with depth |
+| Distance | Yes | Mug at 0.50 m: 0.42 m from depth, 0.45 m from box size |
+| Read text (25-30 cm) | Yes | CER 0 at 36 pt (5/5 exact), 0.052 at 18 pt, 0.013 at 12 pt; answers 2.6-4.5 s |
+| No false text | Mostly | 9 of 10 reads of a scene without target text stayed silent |
+| Banknote value | Partly | Fronts of RM5/RM10/RM20 read in 9 of 15 presses; **0 wrong values in 48 trials**; backs not readable by OCR |
+| Facial expression | Yes (not scored) | Answer median 1.20 s |
+| Button and voice | Yes | Spoken cue median 0.14 s after a press |
+| Power | Yes | 1 h simulated use: 91 uses, 0 errors, no throttling, about 3 W; estimated 10-12 h on a 37 Wh bank |
+
+Where the time goes: opening the depth stream costs about 1.25 s per press
+and speech synthesis about 0.9 s, far more than detection. Two things are not
+explained yet: inference is slower than the 86-114 ms measured in Capstone 1, and the first press of a session is slow (cue after about 2.5 s).
+
+**Banknote colour check.** Each tested note is printed mainly in one colour
+(RM5 green, RM10 red, RM20 orange). When the value cannot be read, the colour
+of the note-shaped region gives a hedged guess ("going by its colour it may be
+a 20 ringgit note"), and when the value read and the colour disagree the
+device says it is not sure. Checked offline on five saved note sides (all
+colours right); not yet timed or tested live. RM1, RM50 and RM100 have no
+colour mapping, so they are never named from colour alone.
+
+---
+
 ## How it works
 
 The whole pipeline is one Python process driven by a single GPIO button (with a
@@ -82,8 +118,8 @@ keyboard fallback for bench testing).
               Piper TTS → BlueALSA → Bluetooth headset
 ```
 
-**Scene detection** uses YOLOv8n exported to NCNN, which runs at roughly 85 ms
-per frame on the Pi 5 CPU. Detections above a confidence threshold are counted
+**Scene detection** uses YOLOv8n exported to NCNN, which runs at about 143 ms
+per frame on the Pi 5 CPU (mean of 100 runs). Detections above a confidence threshold are counted
 by class and turned into a short spoken phrase, capped at a few classes so it
 doesn't ramble.
 
@@ -161,7 +197,14 @@ OCR while staying fast enough for detection.
 │   ├── button.py        #   single / double / long press and the power-off hold
 │   ├── depth.py         #   measured distance from an optional RealSense D435i
 │   └── ...              #   distance, finder, emotion, currency, voice, reporting
-├── tests/               # pytest unit tests (run without a camera)
+├── tests/               # pytest unit tests (175, run without a camera)
+├── tools/
+│   ├── benchmark.py     #   evaluation harness: timed trials, one CSV row each
+│   ├── grab_frame.py    #   saves one full-resolution frame for offline debugging
+│   └── netplan_guard_selftest.sh
+├── system/              # netplan-guard: restores network config emptied by a bad power-off
+├── hardware/            # chest pod CAD
+├── docs/                # function cards, RealSense plan
 ├── preview_capture.py   # dev tool: live MJPEG preview + click-to-OCR in a browser
 ├── install.sh           # one-command Pi setup (apt, venv, models, systemd unit)
 ├── .gitignore
@@ -195,6 +238,15 @@ bash install.sh
 6. Copies `main.py` into `~/fyp`.
 7. Installs a `systemd` service, left **disabled** until the button is wired,
    and a sudoers rule that lets it power the Pi off.
+8. Makes it start reliably offline: turns off SD command queueing (it froze
+   boot for about 60 s on the test card; boot is now 14.5 s, button ready at
+   22.8 s), installs `netplan-guard` to restore network settings an unclean
+   power-off has emptied, turns Wi-Fi power save, Raspberry Pi Connect and
+   Ultralytics telemetry off.
+
+To add your phone's hotspot as the preferred network for setup, run
+`FYP_HOTSPOT_SSID="My iPhone" bash install.sh`. The password is asked for and
+never written into the repository.
 
 ### Pair the Bluetooth headset (one-time)
 
@@ -321,6 +373,11 @@ tuned in `fypvision/textregions.py`.
 
 To run the unit tests (no camera needed): `python -m pytest tests`.
 
+To repeat a measurement on the Pi, stop the service and run, from `~/fyp`,
+`venv/bin/python tools/benchmark.py <mode> <n> --label <label>` where mode is
+`infer`, `detect`, `find`, `read`, `note`, `face` or `soak`. Results go to
+`~/fyp/bench/<mode>.csv`.
+
 ### Distance accuracy and calibration
 
 Distance comes from how large a recognised object looks, given a typical real
@@ -357,8 +414,9 @@ A depth reading adds about a second per detection on a USB 2 port.
 
 - **No speech, but console prints the text** — the headset isn't connected.
   `bluetoothctl devices Connected` should list it; the log shows
-  `[AUDIO] no headset connected; not spoken`. It says "Ready" by itself once
-  the headset is back.
+  `[AUDIO] no headset connected; not spoken`. While none is connected the Pi
+  asks each paired headset to connect every 15 s, and says "Ready" once one
+  does.
 - **Holding the button does not power off** — the log shows
   `[SHUTDOWN] poweroff failed`; re-run `install.sh`, which adds the sudoers
   rule that allows it.
@@ -387,7 +445,11 @@ A depth reading adds about a second per detection on a USB 2 port.
 - Voice commands are matched against a fixed list of phrases; anything else
   is answered with "I did not catch that" rather than guessed at.
 - Expression reading is a hint, not a fact: it needs a face at least 40 pixels
-  wide, roughly facing the camera.
+  wide, roughly facing the camera. Its accuracy has not been measured.
+- Banknotes: the backs carry Jawi issuer text and outlined numerals that OCR
+  cannot read, so only a colour guess is given; an answer takes about 7 s.
+- The D435i runs at USB 2 speed with the current cables, and the colour and
+  depth cameras are not yet calibrated against each other.
 
 Planned next steps: a barcode mode and a lighter wake-word alternative to the
 physical button.
