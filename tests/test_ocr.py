@@ -178,6 +178,10 @@ def test_numeral_pass_runs_only_when_a_note_was_found_without_a_number(monkeypat
     ([55] * 50 + [110] * 50, None),        # no colour dominates
     ([175] * 30 + [20] * 70, "red"),       # red wraps round past 170
     ([140] * 100, "purple"),
+    ([84] * 100, "cyan"),                  # RM50
+    ([108] * 100, "blue"),                 # RM1
+    ([99] * 100, "cyan"),                  # RM50 back, was misread as RM1
+    ([102] * 100, None),                   # where RM50 and RM1 backs meet
 ])
 def test_classify_hues(hues, expected):
     assert ocr._classify_hues(np.array(hues)) == expected
@@ -198,3 +202,81 @@ def test_note_colour_ignores_blobs_not_shaped_like_a_note():
     disc = _scene(lambda f: cv2.circle(f, (640, 360), 200, (60, 180, 40), -1))
     assert ocr.note_colour(disc) is None
     assert ocr.note_colour(np.full((720, 1280, 3), 255, np.uint8)) is None
+
+
+def _tint(frame, b, g, r):
+    return np.clip(frame * np.array([b, g, r]), 0, 255).astype(np.uint8)
+
+
+@pytest.mark.parametrize("cast", [(0.8, 1, 1.2), (1.2, 1, 0.8)])
+def test_note_colour_survives_tinted_light(cast):
+    """A cast makes the pale wall count as coloured, which used to hide the note."""
+    wall = np.full((720, 1280, 3), 200, np.uint8)
+    cv2.rectangle(wall, (400, 250), (800, 450), (60, 160, 60), -1)
+    assert ocr.note_colour(_tint(wall, *cast)) == "green"
+
+
+def test_note_colour_never_takes_the_whole_frame_for_a_note():
+    tinted_wall = np.full((720, 1280, 3), (120, 170, 210), np.uint8)
+    assert ocr._shape_colour(tinted_wall) is None
+
+
+@pytest.mark.parametrize("seen, corrected, expected", [
+    ("green", "green", "green"),
+    ("green", None, "green"),      # green is far from the other note colours
+    (None, "orange", "orange"),
+    ("red", None, None),           # red/orange must survive the light correction
+    ("orange", "red", None),
+    ("cyan", "cyan", "cyan"),
+    (None, "cyan", None),          # uncalibrated colours need both views
+    ("blue", None, None),
+    ("green", "cyan", None),
+    (None, None, None),
+])
+def test_combine_colours(seen, corrected, expected):
+    assert ocr._combine_colours(seen, corrected) == expected
+
+
+def _pale_note(paper_bgr, flower_bgr=(40, 40, 210)):
+    """A pale note on a grey wall: too little colour for the shape check."""
+    frame = np.full((720, 1280, 3), 200, np.uint8)
+    cv2.rectangle(frame, (320, 210), (960, 510), paper_bgr, -1)
+    cv2.circle(frame, (590, 390), 48, flower_bgr, -1)
+    return frame
+
+
+@pytest.mark.parametrize("paper, expected", [
+    ((215, 215, 180), "cyan"),      # RM50
+    ((215, 185, 195), "purple"),    # RM100
+    ((200, 200, 200), None),        # a red disc on a plain wall is no note
+])
+def test_printed_flower_gives_the_colour_of_a_pale_note(paper, expected):
+    assert ocr.note_colour(_pale_note(paper)) == expected
+
+
+def test_a_red_patch_at_the_frame_edge_is_not_the_flower():
+    """A fingertip beside an RM50 back once made it an RM1."""
+    frame = np.full((720, 1280, 3), (200, 170, 150), np.uint8)
+    cv2.circle(frame, (35, 400), 35, (40, 40, 210), -1)
+    assert ocr._flower_colour(frame) is None
+
+
+def test_a_larger_red_object_does_not_hide_the_flower():
+    frame = _pale_note((215, 215, 180))
+    cv2.circle(frame, (1130, 360), 80, (40, 40, 210), -1)
+    assert ocr.note_colour(frame) == "cyan"
+
+
+def test_printed_flower_locates_a_pale_note():
+    region = ocr.find_note_region(_pale_note((215, 215, 180)))
+    assert region is not None and region.shape[1] < 1280
+
+
+def test_a_misread_digit_does_not_stop_the_search(monkeypatch):
+    angles_read = []
+    def fake_read(gray, angles):
+        angles_read.append(angles)
+        return ["4"] if angles == (0, 180) else ["50"]
+    monkeypatch.setattr(ocr, "_sparse_read", fake_read)
+    assert "50" in ocr.run_ocr_sparse(np.full((720, 1280, 3), 200, np.uint8)).split()
+    assert angles_read == [(0, 180), (90, 270)]

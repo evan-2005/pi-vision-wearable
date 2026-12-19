@@ -86,13 +86,38 @@ Where the time goes: opening the depth stream costs about 1.25 s per press
 and speech synthesis about 0.9 s, far more than detection. Two things are not
 explained yet: inference is slower than the 86-114 ms measured in Capstone 1, and the first press of a session is slow (cue after about 2.5 s).
 
-**Banknote colour check.** Each tested note is printed mainly in one colour
-(RM5 green, RM10 red, RM20 orange). When the value cannot be read, the colour
-of the note-shaped region gives a hedged guess ("going by its colour it may be
-a 20 ringgit note"), and when the value read and the colour disagree the
-device says it is not sure. Checked offline on five saved note sides (all
-colours right); not yet timed or tested live. RM1, RM50 and RM100 have no
-colour mapping, so they are never named from colour alone.
+**Banknotes.** The reader accepts all six notes (RM1, 5, 10, 20, 50, 100) from
+the printed numeral or the Malay words SATU, SEPULUH, LIMA PULUH and SERATUS.
+A lone "1" stays hedged unless SATU or a blue note supports it. When the value
+cannot be read, the note's colour gives a hedged guess ("going by its colour it
+may be a 20 ringgit note"). The tint of the light is removed first. On 90
+altered copies of five saved note frames this raised right guesses from 50 to
+67, with no wrong ones.
+
+Tested offline only, not yet live on the device: five real note fronts (RM5,
+RM10, RM20 twice, RM50) gave the right value.
+
+I do not have every note, so the reader was also tested on published photos from
+the [Ringgit Currency Detection](https://universe.roboflow.com/rafflesia/ringgit-currency-detection)
+dataset by Rafflesia (CC BY 4.0). Most are scans placed on a plain wall, the rest
+real scenes. It was adjusted on 45 views and then checked on 71 others:
+
+| Note | Held-out views | Right before | Right after | Not sure / no value | Wrong after |
+|---|---|---|---|---|---|
+| RM1 | 12 | 2 | 8 | 3 | 1 |
+| RM50 | 12 | 2 | 8 | 4 | 0 |
+| RM100 | 17 | 8 | 10 | 6 | 1 |
+| RM5 | 11 | 10 | 10 | 1 | 0 |
+| RM10 | 7 | 7 | 7 | 0 | 0 |
+| RM20 | 12 | 10 | 10 | 2 | 0 |
+| Total | 71 | 39 | 53 | 16 | 2 |
+
+Most right answers (38 of 53) are hedged ("it may be"), and so are both wrong ones.
+There were 3 wrong before. The gain comes from the red hibiscus printed on every
+front: the paper colour around it tells RM1, RM50 and RM100 apart when the numeral
+cannot be read. It does not help with the backs, which stay at 8 right of 17. On 28
+photos without a note, 2 still got a value, the same as before. The RM1, RM50 and
+RM100 colours are not yet checked on the camera.
 
 ---
 
@@ -174,7 +199,7 @@ OCR while staying fast enough for detection.
 
 ## Software
 
-- Raspberry Pi OS Bookworm (64-bit)
+- Raspberry Pi OS Trixie (64-bit)
 - Python 3.13
 - `picamera2` (from apt — this is why the venv is created with
   `--system-site-packages`)
@@ -197,7 +222,7 @@ OCR while staying fast enough for detection.
 │   ├── button.py        #   single / double / long press and the power-off hold
 │   ├── depth.py         #   measured distance from an optional RealSense D435i
 │   └── ...              #   distance, finder, emotion, currency, voice, reporting
-├── tests/               # pytest unit tests (175, run without a camera)
+├── tests/               # pytest unit tests (216, run without a camera)
 ├── tools/
 │   ├── benchmark.py     #   evaluation harness: timed trials, one CSV row each
 │   ├── grab_frame.py    #   saves one full-resolution frame for offline debugging

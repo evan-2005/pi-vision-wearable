@@ -82,6 +82,24 @@ NOTE_COLOUR_MIN_PIXELS = 500
 NOTE_COLOUR_DOMINANCE  = 0.6
 NOTE_RED_HUE_MAX       = 12
 NOTE_RED_SHARE         = (0.1, 0.2)
+# Light correction before the colour check: the Minkowski norm of the "Shades of
+# Gray" white balance (6 is its published value). A blob this wide, as a share of
+# the frame, is a tinted background and not a note.
+NOTE_WB_NORM           = 6
+NOTE_MAX_WIDTH_FRAC    = 0.98
+# The red hibiscus printed on every note front. On pale notes (RM50, RM100) and
+# the RM1, whose clear window cuts the blue area short, it is the only thing
+# that stands out. Sizes are in px at NOTE_SEARCH_WIDTH; on published photos a
+# note is about 6.3 flowers wide and 3.3 high. The colour is taken from a ring
+# this many flowers wide around it, and needs this share of tinted pixels: most
+# real flowers have 0.3-0.8, a red box on a desk had 0.2.
+NOTE_FLOWER_SIZE       = (20, 130)
+NOTE_FLOWER_ASPECT     = (0.6, 1.6)
+NOTE_FLOWER_MIN_FILL   = 0.4
+NOTE_FLOWER_REACH      = (3.9, 2.2)   # from its centre past either note edge
+NOTE_FLOWER_RING       = 0.6
+NOTE_FLOWER_MIN_TINT   = 0.25
+NOTE_FLOWER_MIN_SATURATION = 25
 # Spoken when OCR finds nothing. Shared so callers can tell "read something"
 # from "read nothing" without matching a literal.
 NO_TEXT_PHRASE     = "No readable text found."
@@ -279,19 +297,74 @@ def find_note_region(frame_bgr):
     such blob and cropping to it keeps Tesseract from inventing "words" out of
     the shirt and wall texture around the note. Skin is not masked: the red
     RM10 (hue 11-20) and orange RM20 share skin's hues, and masking them hid
-    86% of the RM10.
+    86% of the RM10. With no note-shaped blob, the printed flower marks the spot.
     """
     hsv, big, scale = _coloured_blobs(frame_bgr)
-    if not big:
-        return None
     # A colourful cushion or bag can outsize the note; prefer note-shaped blobs.
-    best = max([c for c in big if _note_shaped(c)] or big, key=cv2.contourArea)
-    x, y, w, h = cv2.boundingRect(best)
-    pad = int(0.08 * max(w, h))
+    shaped = [c for c in big if _note_shaped(c)]
+    flower = None if shaped else _printed_flower(hsv)
+    if flower:
+        cx, cy, size = flower
+        reach_x, reach_y = (int(r * size) for r in NOTE_FLOWER_REACH)
+        x, y, w, h, pad = cx - reach_x, cy - reach_y, 2 * reach_x, 2 * reach_y, 0
+    elif big:
+        x, y, w, h = cv2.boundingRect(max(shaped or big, key=cv2.contourArea))
+        pad = int(0.08 * max(w, h))
+    else:
+        return None
     x0, y0 = max(0, x - pad), max(0, y - pad)
     x1, y1 = min(hsv.shape[1], x + w + pad), min(hsv.shape[0], y + h + pad)
     inv = 1.0 / scale
     return frame_bgr[int(y0 * inv):int(y1 * inv), int(x0 * inv):int(x1 * inv)]
+
+
+def _printed_flower(hsv):
+    """(centre x, centre y, size) of the red patch most like the flower, or None.
+
+    That is the one with the most tinted paper around it; a red bottle beside an
+    RM50 is larger than its flower.
+    """
+    red = (((hsv[..., 0] <= 12) | (hsv[..., 0] >= 172))
+           & (hsv[..., 1] > 90) & (hsv[..., 2] > 60)).astype(np.uint8)
+    red = cv2.morphologyEx(red, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
+    _, _, stats, _ = cv2.connectedComponentsWithStats(red)
+    found = [(int(x + w / 2), int(y + h / 2), int(max(w, h)))
+             for x, y, w, h, area in stats[1:]
+             if NOTE_FLOWER_SIZE[0] <= max(w, h) <= NOTE_FLOWER_SIZE[1]
+             and NOTE_FLOWER_ASPECT[0] <= w / h <= NOTE_FLOWER_ASPECT[1]
+             and area >= NOTE_FLOWER_MIN_FILL * w * h]
+    # The paper around it must be in view: a fingertip at the frame's edge is not it.
+    rows, cols = red.shape
+    inside = [f for f in found if f[2] <= f[0] <= cols - f[2]
+              and f[2] <= f[1] <= rows - f[2]]
+    best = max(inside, key=lambda f: _flower_ring(hsv, f)[1].mean(), default=None)
+    if best is None or _flower_ring(hsv, best)[1].mean() < NOTE_FLOWER_MIN_TINT:
+        return None
+    return best
+
+
+def _flower_ring(hsv, flower):
+    """(pixels on and around the flower, mask of the tinted but not red ones)."""
+    cx, cy, size = flower
+    reach = int((0.5 + NOTE_FLOWER_RING) * size)
+    ring = hsv[max(0, cy - reach):cy + reach, max(0, cx - reach):cx + reach]
+    return ring, ((ring[..., 1] > NOTE_FLOWER_MIN_SATURATION) & (ring[..., 2] > 60)
+                  & (ring[..., 0] > 30) & (ring[..., 0] < 170))
+
+
+def _flower_colour(frame_bgr):
+    """Paper colour around the printed flower: "cyan", "blue", "purple" or None.
+
+    Only these three: the other notes are saturated enough for _shape_colour.
+    """
+    hsv = cv2.cvtColor(cv2.GaussianBlur(frame_bgr, (5, 5), 0), cv2.COLOR_BGR2HSV)
+    flower = _printed_flower(hsv)
+    if flower is None:
+        return None
+    ring, tinted = _flower_ring(hsv, flower)
+    name = _classify_hues(ring[..., 0][tinted].astype(int))
+    return name if name in ("cyan", "blue", "purple") else None
 
 
 def _coloured_blobs(frame_bgr):
@@ -316,15 +389,58 @@ def _saturated(hsv):
 
 
 def note_colour(frame_bgr):
-    """Main print colour of a clearly note-shaped region, or None if unsure.
+    """Main print colour of a note-shaped region, else of the paper around the
+    printed flower, or None if unsure.
 
-    Returns "green", "red", "orange", "blue" or "purple". Only the inner part
-    of the note is sampled, so fingers holding its edges do not count.
-    Measured on the saved frames (OpenCV hue 0-179): RM5 green, median hue
-    53-58; RM10 red, 35% of its warm pixels at hue <= 12; RM20 orange, 0-4%.
+    Returns "green", "red", "orange", "cyan", "blue" or "purple". Looks at the frame as
+    captured and again with the light's tint removed: under a warm or cool lamp
+    a white wall counts as coloured and hides the note.
+    """
+    scale = NOTE_SEARCH_WIDTH / frame_bgr.shape[1]
+    small = cv2.resize(frame_bgr, None, fx=scale, fy=scale,
+                       interpolation=cv2.INTER_AREA)
+    balanced = _white_balance(small)
+    return (_combine_colours(_shape_colour(small), _shape_colour(balanced))
+            or _combine_colours(_flower_colour(small), _flower_colour(balanced)))
+
+
+def _combine_colours(seen, corrected):
+    """One colour from the raw and light-corrected views, or None if unsure.
+
+    Red and orange lie a few hue steps apart, so a slight tint swaps them; they
+    count only when the corrected view shows them. Cyan, blue and purple are
+    close together and not calibrated on the camera, so both views must agree.
+    """
+    if {seen, corrected} & {"cyan", "blue", "purple"}:
+        return seen if seen == corrected else None
+    if corrected is None:
+        return None if seen in ("red", "orange") else seen
+    return corrected if seen in (None, corrected) else None
+
+
+def _white_balance(img_bgr):
+    """Remove the light's tint (Shades of Gray; clipped pixels are left out)."""
+    pixels = img_bgr.reshape(-1, 3).astype(np.float64)
+    unclipped = pixels[pixels.max(axis=1) < 250]
+    if len(unclipped) < NOTE_COLOUR_MIN_PIXELS:
+        return img_bgr
+    light = (unclipped ** NOTE_WB_NORM).mean(axis=0) ** (1 / NOTE_WB_NORM)
+    gains = light.mean() / np.maximum(light, 1.0)
+    return np.clip(img_bgr * gains, 0, 255).astype(np.uint8)
+
+
+def _shape_colour(frame_bgr):
+    """Main colour inside the largest note-shaped blob of one view, or None.
+
+    Only the inner part of the note is sampled, so fingers holding its edges do
+    not count. Measured on the saved frames (OpenCV hue 0-179): RM5 green,
+    median hue 53-58; RM10 red, 35% of its warm pixels at hue <= 12; RM20
+    orange, 0-4%.
     """
     hsv, big, _ = _coloured_blobs(frame_bgr)
-    shaped = [c for c in big if _note_shaped(c)]
+    max_width = NOTE_MAX_WIDTH_FRAC * hsv.shape[1]
+    shaped = [c for c in big
+              if _note_shaped(c) and cv2.boundingRect(c)[2] < max_width]
     if not shaped:
         return None
     best = max(shaped, key=cv2.contourArea)
@@ -342,9 +458,13 @@ def note_colour(frame_bgr):
 def _classify_hues(hue):
     """Colour name for a set of OpenCV hues, or None when no colour dominates."""
     warm = (hue <= 30) | (hue >= 170)
-    groups = {"warm": warm, "green": (hue >= 35) & (hue <= 85),
-              "blue": (hue >= 86) & (hue <= 130),
-              "purple": (hue >= 131) & (hue <= 169)}
+    # RM5 measured 44-70 and RM50 mostly 77-98 on the device. Median hues in
+    # published photos: RM50 83-103, RM1 104-112, RM100 127-163. 101-104 is left
+    # unnamed because an RM50 back and an RM1 back meet there.
+    groups = {"warm": warm, "green": (hue >= 35) & (hue <= 72),
+              "cyan": (hue >= 73) & (hue <= 100),
+              "blue": (hue >= 105) & (hue <= 114),
+              "purple": (hue >= 115) & (hue <= 169)}
     name, members = max(groups.items(), key=lambda g: g[1].mean())
     if members.mean() < NOTE_COLOUR_DOMINANCE:
         return None
@@ -379,21 +499,22 @@ def _meaningful_tokens(word: str, conf: float) -> list:
 
 def _sparse_read(gray, angles) -> list:
     """Sparse-text OCR of `gray` at each angle and scale; returns tokens."""
-    clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
-    tokens = []
-    for angle in angles:
-        rotated = rotate_image(gray, angle)
-        for target in OCR_SPARSE_TARGET_SIZES:
-            factor = target / max(rotated.shape)
-            img = cv2.resize(rotated, None, fx=factor, fy=factor,
-                             interpolation=cv2.INTER_AREA if factor < 1
-                             else cv2.INTER_CUBIC)
-            found = []
-            for word, conf in _tesseract_words(clahe.apply(img), psm=11):
-                found += _meaningful_tokens(word, conf)
-            print(f"[OCR] sparse {angle:>3} deg @{target}px: {found}")
-            tokens.extend(found)
-    return tokens
+    def read(job):
+        angle, target = job
+        factor = target / max(gray.shape)
+        img = cv2.resize(rotate_image(gray, angle), None, fx=factor, fy=factor,
+                         interpolation=cv2.INTER_AREA if factor < 1
+                         else cv2.INTER_CUBIC)
+        clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
+        found = []
+        for word, conf in _tesseract_words(clahe.apply(img), psm=11):
+            found += _meaningful_tokens(word, conf)
+        print(f"[OCR] sparse {angle:>3} deg @{target}px: {found}")
+        return found
+
+    jobs = [(a, t) for a in angles for t in OCR_SPARSE_TARGET_SIZES]
+    with ThreadPoolExecutor(max_workers=OCR_WORKERS) as pool:
+        return [token for found in pool.map(read, jobs) for token in found]
 
 
 def _numeral_boxes(gray) -> list:
@@ -458,11 +579,13 @@ def run_ocr_sparse(frame_bgr) -> str:
     so this uses --psm 11 (sparse text) on a crop of the note where one can
     be found, falling back to the whole frame. The note is read upright and
     upside-down first (people hold notes either way up); the sideways
-    rotations are only tried if that yields no number. Each crop is read at
+    rotations are only tried if that yields no value and the crop is not
+    clearly landscape. No further pass starts after OCR_BUDGET_S. Each crop is read at
     two sizes because a large numeral reads best small while fine print needs
     the detail. Tokens from every pass are pooled for the caller to
     keyword-match.
     """
+    deadline = time.time() + OCR_BUDGET_S
     region = find_note_region(frame_bgr)
     source = frame_bgr if region is None else region
     print("[OCR] note region: " + (
@@ -470,15 +593,22 @@ def run_ocr_sparse(frame_bgr) -> str:
         else f"found {source.shape[1]}x{source.shape[0]}"))
     gray = cv2.cvtColor(source, cv2.COLOR_BGR2GRAY)
 
+    # Only a real note value ends the search: an RM1's "1" often reads as "4".
+    def keep_looking():
+        return (time.time() < deadline
+                and not any(t in NOTE_NUMERAL_VALUES for t in tokens))
+
+    landscape = region is not None and gray.shape[1] >= 1.5 * gray.shape[0]
+
     tokens = _sparse_read(gray, (0, 180))
-    if not any(t.isdigit() for t in tokens):
+    if not landscape and keep_looking():
         tokens += _sparse_read(gray, (90, 270))
     # A lone large numeral (the RM5's "5") is missed by sparse mode.
-    if not any(t.isdigit() for t in tokens) and region is not None:
+    if region is not None and keep_looking():
         tokens += _read_numerals(gray)
     # No number means the crop may have missed the note, so read the whole
     # frame too.
-    if not any(t.isdigit() for t in tokens) and region is not None:
+    if region is not None and keep_looking():
         tokens += _sparse_read(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY),
                                (0, 180))
     return " ".join(tokens) if tokens else NO_TEXT_PHRASE

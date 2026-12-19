@@ -25,9 +25,16 @@ CURRENCIES = {
         "denominations": [1, 5, 10, 20, 50, 100],
         "keywords": ["ringgit", "malaysia", "bank negara", "negara"],
         "symbols": ["rm"],
-        # Print colour (ocr.note_colour) -> value. Only notes measured on the
-        # device are listed; RM1 (blue) and RM50 (blue-green) were not tested.
-        "colours": {"green": 5, "red": 10, "orange": 20},
+        # Print colour (ocr.note_colour) -> value. Green, red and orange were
+        # measured on the device.
+        # shortcut: blue, cyan and purple were measured on published photos;
+        # check them on the device once the notes are to hand.
+        "colours": {"green": 5, "red": 10, "orange": 20,
+                    "blue": 1, "cyan": 50, "purple": 100},
+        # Value in words. "LIMA" alone is left out: it is also half of an
+        # RM50's "LIMA PULUH". "DUA PULUH" is too short for the OCR filter.
+        "value_words": {"satu": 1, "sepuluh": 10, "lima puluh": 50,
+                        "seratus": 100},
     },
     "SGD": {
         "name": "dollars",
@@ -86,6 +93,13 @@ def _denomination_candidates(text: str, config) -> set:
     return values
 
 
+def _word_values(lowered: str, config) -> set:
+    """Values spelled out on the note, e.g. "SERATUS RINGGIT" -> {100}."""
+    tokens = set(re.findall(r"[a-z]+", lowered))
+    return {value for words, value in config.get("value_words", {}).items()
+            if set(words.split()) <= tokens}
+
+
 def identify(ocr_text: str, currency: str = None, colour: str = None) -> str:
     """Describe the note in `ocr_text`, or say it could not be read.
 
@@ -110,6 +124,15 @@ def identify(ocr_text: str, currency: str = None, colour: str = None) -> str:
 
     found = _denomination_candidates(ocr_text, config)
     candidates = sorted(found & set(config["denominations"]), reverse=True)
+    in_words = _word_values(lowered, config)
+    if len(in_words) == 1:
+        word_value = next(iter(in_words))
+        # A stray "1" is often a printed stroke, so it does not count against.
+        others = [c for c in candidates if c not in (1, word_value)]
+        if others:
+            return (f"I read both {others[0]} and {word_value}, "
+                    f"so I am not sure which note it is.")
+        candidates = [word_value]
 
     if not candidates:
         if has_issuer or has_symbol:
@@ -128,7 +151,9 @@ def identify(ocr_text: str, currency: str = None, colour: str = None) -> str:
     if by_colour and by_colour != value:
         return (f"I read {value}, but the colour looks like a {by_colour} "
                 f"{name} note, so I am not sure which it is.")
-    if has_issuer or has_symbol:
+    lone_stroke = (value == 1 and "value_words" in config
+                   and 1 not in in_words and by_colour != 1)
+    if (has_issuer or has_symbol) and not lone_stroke:
         return f"This looks like a {phrase} note."
     # A bare number with no issuer text is weak evidence - hedge harder.
     return f"I can see {value}. It may be a {phrase} note, but I am not sure."
