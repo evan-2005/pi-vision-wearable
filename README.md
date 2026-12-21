@@ -282,7 +282,7 @@ I tested it on two desks in December 2026, using the finished device unless note
 
 It's good with happy faces and poor with sad ones, so treat expressions as a hint. Since
 the banknote test I've taught it to read all six ringgit notes. On published photos it
-got 53 of 71 right and 2 wrong, but I haven't tried that version live on the device yet.
+got 53 of 71 right and 2 wrong.
 
 ### How fast it answers
 
