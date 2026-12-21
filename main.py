@@ -44,10 +44,10 @@ environment variable (useful for the systemd service later):
     FYP_REPORT_DIR=...    where report images go (default ~/fyp/reports)
     FYP_CAMERA_FOCAL_PX=  measured focal length, for accurate distances
     FYP_CAMERA_ROTATION=  0/90/180/270, how far to turn frames upright
-    FYP_DEPTH_OFFSET_X/Y= depth-camera alignment in depth pixels (see README)
+    FYP_DEPTH_OFFSET_X/Y= depth-camera alignment in depth pixels (see docs/SETUP.md)
     FYP_DEPTH_ROTATION=   180 if the depth camera is mounted upside-down
     FYP_CURRENCY=MYR      which currency to recognise
-    FYP_LISTEN_SECONDS=5  how long the microphone stays open
+    FYP_LISTEN_SECONDS=7  how long the microphone stays open
 """
 
 import os

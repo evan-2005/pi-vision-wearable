@@ -12,7 +12,7 @@ projector and sensors are idle the rest of the time.
 
 The two cameras have different lenses and sit side by side, so a box in the
 picture is carried into the depth image by angle, plus a fixed pixel offset
-found once by calibration (see the README). Only the middle of the box is
+found once by calibration (see docs/SETUP.md). Only the middle of the box is
 sampled, which makes a few pixels of misalignment harmless.
 """
 
