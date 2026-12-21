@@ -7,6 +7,12 @@ voice in your headset describes the scene, reads a sign, or tells you which bank
 you're holding. It runs on a Raspberry Pi 5 and never needs the internet, so no
 picture of you or the people around you leaves the device.
 
+<p align="center">
+  <img src="docs/images/worn.jpg" width="420" alt="A woman sitting in a restaurant booth, wearing the device in the middle of her chest on a black band">
+  <br>
+  <em>One of the people who tried it, wearing the finished device. Shared with her permission.</em>
+</p>
+
 <table>
   <tr>
     <td width="33%"><img src="docs/images/pod-front.jpg" alt="Front of the finished device: a black 3D-printed pod with a small camera on top, a red push button beside it and a silver depth camera across the bottom"></td>
